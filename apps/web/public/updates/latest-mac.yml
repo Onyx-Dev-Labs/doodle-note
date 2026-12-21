@@ -1,12 +1,12 @@
 ---
-version: 1.0.1
+version: 1.0.2
 files:
-- url: DoodleNote-1.0.1-arm64-mac.zip
-  sha512: "+zfqkaZi5BCyVwTDFa43BhuH2YGXPLj3r4ITs6H8wBIAOma6xpA+U3/rbQxTFXGnUprqnDc9kOHOWgGNhex16w=="
-  size: 190969154
-- url: DoodleNote-1.0.1-arm64.dmg
-  sha512: zKUkg06RtVuJUJsen1sG/2j+k1iB9z6dnv/18z8z46xjekl30wqz2U0m8hSG1pt4ZW5PKDPaWSkHavQdIh4V9w==
-  size: 192921827
-path: DoodleNote-1.0.1-arm64-mac.zip
-sha512: "+zfqkaZi5BCyVwTDFa43BhuH2YGXPLj3r4ITs6H8wBIAOma6xpA+U3/rbQxTFXGnUprqnDc9kOHOWgGNhex16w=="
-releaseDate: '2026-11-12T20:54:43.233Z'
+- url: DoodleNote-1.0.2-arm64-mac.zip
+  sha512: t09ybwibOT6PGMiLXNTlw/Ovdhp3SiDuuuilDULcLLdvaa9nkPUlVfa6uoAMAdT4HL4wN/Eb+aZ82ZpEubaJNQ==
+  size: 191056317
+- url: DoodleNote-1.0.2-arm64.dmg
+  sha512: 1xkHyj2NcyY32DFDJyxQV/ak6R7cZDIbT9NzoCm3QwWiB61xpr/4LoNHqRc6lGbHkL4mMrptd+E89UeQlH6EUA==
+  size: 193016986
+path: DoodleNote-1.0.2-arm64-mac.zip
+sha512: t09ybwibOT6PGMiLXNTlw/Ovdhp3SiDuuuilDULcLLdvaa9nkPUlVfa6uoAMAdT4HL4wN/Eb+aZ82ZpEubaJNQ==
+releaseDate: '2026-12-21T20:28:30.371Z'
