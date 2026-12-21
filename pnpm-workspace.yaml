@@ -43,6 +43,7 @@ overrides:
   "fast-uri@>=3.0.0 <3.1.9": 3.1.9
   # Retain the already-locked patch; the old 3.3.18 floor would downgrade it.
   "nanoid@>=3.0.0 <3.3.20": 3.3.20
+  "http-cache-semantics@>=4.0.0 <4.3.0": 4.3.0
   "cross-spawn@>=7.0.0 <7.1.1": 7.1.1
   "semver@>=5.0.0 <5.7.3": 5.7.3
   "semver@>=6.0.0 <6.3.2": 6.3.2
