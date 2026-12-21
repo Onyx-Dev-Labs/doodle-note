@@ -149,6 +149,20 @@ const message = (over: Record<string, unknown> = {}): object => ({
   ...over
 })
 
+test('quiet startup shows waiting dots until the microphone is live on every dock edge', () => {
+  for (const edge of ['bottom', 'left', 'right']) {
+    const p = page()
+    const session = { mode: 'session', edge, showStatus: false, controls: { cancel: true } }
+    p.window.render(message({ ...session, tone: 'busy', level: null }), false)
+    const waiting = p.el('wave').getAttribute('d')
+    assert.equal(waiting?.match(/M/g)?.length, 3)
+    p.advance(100)
+    assert.equal(p.el('wave').getAttribute('d'), waiting)
+    p.window.render(message({ ...session, tone: 'active', level: 0 }), false)
+    assert.match(p.el('wave').getAttribute('d') ?? '', /L/)
+  }
+})
+
 test('message countdown dismisses after ten seconds, with a brief exit transition', () => {
   const p = page()
   p.window.render(message(), false)

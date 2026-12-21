@@ -77,6 +77,40 @@ struct VoiceGateTests {
             precondition(gate.stats.droppedMs == 0 && gate.stats.keptMs > 4_800)
         }
 
+        // A short initial embedding can reject the enrolled speaker. Even
+        // after two seconds, a better match must recover the entire opening.
+        do {
+            let models = FakeModels()
+            models.meDistance = 0.82
+            let gate = VoiceGate(analyzer: models, enrolledLevelDb: -6)
+            let opening = audio([(me, 0.5)])
+            for _ in 0..<4 {
+                precondition(gate.push(opening).isEmpty, "early rejection must be provisional")
+            }
+            models.meDistance = 0.45
+            let output = run(gate, opening)
+            precondition(output == audio([(me, 2.5)]), "the first words must survive intact")
+            precondition(gate.stats.droppedMs == 0 && gate.stats.keptMs == 2_500)
+        }
+
+        // Rechecking a rejection is bounded and never bypasses filtering.
+        do {
+            let gate = VoiceGate(analyzer: FakeModels(), enrolledLevelDb: nil)
+            var output: [Float] = []
+            for _ in 0..<5 { output += gate.push(audio([(other, 0.5)])) }
+            precondition(!output.isEmpty, "a persistent mismatch must be settled during capture")
+            output += gate.finish()
+            precondition(output == audio([(quiet, 2.5)]))
+            precondition(gate.stats.droppedMs == 2_500)
+        }
+
+        // Stop while a rejection is pending: decide using all available speech.
+        do {
+            let gate = VoiceGate(analyzer: FakeModels(), enrolledLevelDb: nil)
+            precondition(run(gate, audio([(other, 1)])) == audio([(quiet, 1)]))
+            precondition(gate.stats.droppedMs == 1_000)
+        }
+
         // Someone else's speech is silenced; the timeline keeps its length.
         do {
             let input = audio([(quiet, 0.3), (me, 2), (quiet, 0.5), (other, 2), (quiet, 0.5), (me, 2), (quiet, 0.3)])

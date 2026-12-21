@@ -133,6 +133,9 @@ Each voice is embedded from its own speech only (joined end to end); leaving
 silence or other voices in the model's ten-second input skews its
 normalization and makes a short utterance look like a stranger. Audio waits
 for its verdict, so partial text trails speech by roughly half a second.
+Before the first speech decision, the gate rechecks a rejected opening
+at each analysis step until it matches, about 2.5 seconds of audio are
+pending, or capture stops. The same thresholds apply on the final check.
 A model failure passes audio through; three in a row switch the gate off for
 the session. Thresholds live in `VoiceGate.Config`.
 

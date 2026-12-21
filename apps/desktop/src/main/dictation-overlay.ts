@@ -107,10 +107,23 @@ export class DictationOverlay {
     this.window = null
   }
 
-  /** A short tone, synthesized by the page. A hidden or unloaded window stays silent. */
+  /** A short tone, synthesized by the page. */
   playSound(kind: SoundKind): void {
     const window = this.window
-    if (!window || window.isDestroyed() || !this.loaded) return
+    if (!window || window.isDestroyed()) return
+    if (!this.loaded) {
+      // With the resting pill hidden, the first mic buffer can beat page load.
+      // Only replay the cue if that same session is still listening.
+      const gen = this.lastView?.gen
+      if (kind === 'start' && gen != null) {
+        window.webContents.once('did-finish-load', () => {
+          const view = this.lastView
+          if (this.window === window && view?.visible && view.gen === gen && view.tone === 'active')
+            this.playSound('start')
+        })
+      }
+      return
+    }
     void window.webContents
       .executeJavaScript(`window.playTones(${JSON.stringify(soundTones(kind))})`)
       .catch(() => {})

@@ -1172,7 +1172,6 @@ export class DictationService {
     const gen = this.state.nextGen
     const snapshotId = `dn-${gen}-${now}`
     const microphone = resolveMicrophone(settings.microphoneUid, this.devices)
-    void this.refreshDevices()
     this.deferredStart = null
     this.lastStartAt = now
     this.showHiddenPill()
@@ -1198,8 +1197,6 @@ export class DictationService {
     this.micOpen = false
     this.level = 0
     const expectedEngine = modelEngineFor(context)
-    // Load the local model while the person speaks, so it is ready when they stop.
-    if (expectedEngine === 'local') this.deps.warmCleanupModel?.()
     this.dispatch({
       type: 'start',
       trigger,
@@ -1210,6 +1207,9 @@ export class DictationService {
       micFellBack: microphone.fellBack,
       ...(holdId !== undefined ? { holdId } : {})
     })
+    // Send the capture request before spawning device discovery or warming cleanup.
+    void this.refreshDevices()
+    if (expectedEngine === 'local') this.deps.warmCleanupModel?.()
   }
 
   /**
@@ -1322,7 +1322,10 @@ export class DictationService {
           this.deps.log(`engine ${event.stage}`)
         }
         break
-      case 'ready':
+      // Engine ready means the capture session started. Only channel_start
+      // proves a buffer arrived, and it can come before or after ready.
+      case 'channel_start':
+        if (event.channel !== 'mic' || this.state.phase !== 'preparing') break
         this.micOpen = true
         this.mark(gen, 'micOpen')
         this.dispatch({ type: 'capture-ready', gen })
@@ -1545,7 +1548,6 @@ export class DictationService {
     const sound = soundForTransition(
       previous.phase,
       state.phase,
-      (state.active ?? previous.active)?.trigger ?? null,
       this.deps.settings.get().startSound
     )
     if (sound) this.deps.overlay.playSound(sound)

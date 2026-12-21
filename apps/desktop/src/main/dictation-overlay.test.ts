@@ -4,20 +4,24 @@ import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { overlaySize, type OverlayView } from './dictation-overlay-view'
-import { dockedBounds, type Rect } from '../shared/dictation-pill'
+import { dockedBounds, soundTones, type Rect } from '../shared/dictation-pill'
 
 // Run the real host controller without launching Electron's process in the unit suite.
 interface Controller {
   lastView: OverlayView
   messageId: number
   loaded: boolean
+  playSound(kind: 'start' | 'stop'): void
   window: {
     isDestroyed(): boolean
     isVisible(): boolean
     showInactive(): void
     hide(): void
     setBounds(bounds: Rect): void
-    webContents: { executeJavaScript(script: string): Promise<unknown> }
+    webContents: {
+      executeJavaScript(script: string): Promise<unknown>
+      once?(event: string, run: () => void): void
+    }
   }
   handle(name: string, messageId: number | null): void
   measuredMessageHeight: number | null
@@ -67,7 +71,7 @@ function host(result: boolean | Promise<boolean> = true): {
           }
         }
       if (name === './dictation-overlay-view') return { overlaySize }
-      if (name === '../shared/dictation-pill') return { dockedBounds }
+      if (name === '../shared/dictation-pill') return { dockedBounds, soundTones }
       return {}
     },
     setInterval: (tick: () => void) => {
@@ -128,6 +132,27 @@ function host(result: boolean | Promise<boolean> = true): {
 const settle = async (): Promise<void> => {
   await new Promise<void>((resolve) => setImmediate(resolve))
 }
+
+test('a cold overlay plays the delayed start cue only for the same live session', () => {
+  for (const outcome of ['live', 'finished', 'cancelled', 'replaced']) {
+    const { overlay, scripts } = host()
+    overlay.loaded = false
+    overlay.lastView = { ...overlay.lastView, mode: 'session', tone: 'active' }
+    const callbacks: Array<() => void> = []
+    overlay.window.webContents.once = (event, run) => {
+      assert.equal(event, 'did-finish-load')
+      callbacks.push(run)
+    }
+    overlay.playSound('start')
+    assert.equal(scripts.length, 0)
+    if (outcome === 'finished') overlay.lastView.tone = 'busy'
+    if (outcome === 'cancelled') overlay.lastView.visible = false
+    if (outcome === 'replaced') overlay.lastView.gen = 10
+    overlay.loaded = true
+    for (const run of callbacks) run()
+    assert.equal(scripts.length, outcome === 'live' ? 1 : 0)
+  }
+})
 
 test('host routes stop and cancel independently from recovery Copy', async () => {
   const h = host()

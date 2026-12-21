@@ -394,12 +394,55 @@ function harness(
   }
 }
 
+function openMic(h: Harness): void {
+  h.emit({ event: 'ready', channels: ['mic'] })
+  h.emit({ event: 'channel_start', channel: 'mic', epochMs: h.clock.now })
+}
+
+test('Bark cues speech on the first mic buffer even with status captions off', async () => {
+  const h = harness({ settings: { showStatusMessages: false, startSound: true } })
+  h.service.toggle()
+  await tick()
+  assert.deepEqual(h.engineCalls, ['start'])
+  assert.deepEqual(h.sounds, [])
+  h.emit({ event: 'ready', channels: ['mic'] })
+  h.emit({ event: 'status', stage: 'transcribing' })
+  h.emit({ event: 'channel_start', channel: 'system', epochMs: h.clock.now })
+  assert.equal(h.service.phase, 'preparing')
+  assert.equal(lastView(h).tone, 'busy')
+  assert.deepEqual(h.sounds, [])
+  h.clock.now += 750
+  h.emit({ event: 'channel_start', channel: 'mic', epochMs: h.clock.now })
+  assert.equal(h.service.phase, 'recording')
+  assert.equal(lastView(h).tone, 'active')
+  assert.deepEqual(h.sounds, ['start'])
+  h.clock.now += 1_000
+  h.service.toggle()
+  h.emit({ event: 'final', channel: 'mic', text: 'the first three words' })
+  await tick()
+  assert.equal(h.metrics[0]?.startMs, 750)
+  assert.deepEqual(h.delivered, ['the first three words'])
+})
+
+test('a mic buffer before engine ready cues once, without waiting for ASR', async () => {
+  const h = harness()
+  h.service.toggle()
+  await tick()
+  h.emit({ event: 'channel_start', channel: 'mic', epochMs: h.clock.now })
+  assert.equal(h.service.phase, 'recording')
+  assert.match(lastView(h).title, /warming/)
+  h.emit({ event: 'ready', channels: ['mic'] })
+  h.emit({ event: 'status', stage: 'transcribing' })
+  assert.deepEqual(h.sounds, ['start'])
+  h.service.cancel()
+})
+
 /** Drive a normal session up to the point where the user stops. */
 async function speak(h: Harness, text: string, via: 'toggle' = 'toggle'): Promise<void> {
   void via
   h.service.toggle()
   await tick()
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   h.emit({ event: 'status', stage: 'transcribing' })
   h.clock.now += 1_000
   h.service.toggle()
@@ -438,7 +481,7 @@ test('cancel during transcription: nothing is inserted, the lease outlives the d
   const h = harness()
   h.service.toggle()
   await tick()
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   h.clock.now += 1_000
   h.service.toggle() // stop → finalizing
   assert.equal(h.service.phase, 'finalizing')
@@ -461,7 +504,7 @@ test('a late result from a cancelled session cannot reach the next one', async (
   const h = harness()
   h.service.toggle()
   await tick()
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   h.service.cancel()
   finish(h)
   h.clock.now += 1_000
@@ -477,7 +520,7 @@ test('stop during startup drains once the microphone opens', async () => {
   h.service.toggle() // stop before ready
   assert.equal(h.service.phase, 'preparing')
   assert.ok(!h.engineCalls.includes('stop'))
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   assert.equal(h.service.phase, 'finalizing')
   assert.ok(h.engineCalls.includes('stop'))
 })
@@ -487,7 +530,7 @@ test('local cleanup replaces the text; the mode is the one chosen at start', asy
   h.service.toggle()
   await tick()
   h.settings.cleanupMode = 'raw' // changing settings mid-session applies next time
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   h.clock.now += 1_000
   h.service.toggle()
   h.emit({ event: 'final', channel: 'mic', text: 'um hello there' })
@@ -733,7 +776,7 @@ test('hold-to-talk pairs key-down with its own key-up and ignores strays', async
   const h = harness({ settings: { holdKey: 'rightOption' } })
   h.helper.holdListener?.({ phase: 'down', holdId: 4 })
   await tick()
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   h.helper.holdListener?.({ phase: 'up', holdId: 3 }) // not ours
   assert.equal(h.service.phase, 'recording')
   h.clock.now += 1_500
@@ -748,7 +791,7 @@ test('a brief accidental hold transcribes nothing', async () => {
   const h = harness()
   h.helper.holdListener?.({ phase: 'down', holdId: 1 })
   await tick()
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   h.clock.now += 100
   h.helper.holdListener?.({ phase: 'up', holdId: 1 })
   assert.equal(h.service.phase, 'idle')
@@ -762,7 +805,7 @@ test('losing the helper mid-hold finishes the utterance instead of hanging', asy
   const h = harness()
   h.helper.holdListener?.({ phase: 'down', holdId: 2 })
   await tick()
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   h.clock.now += 1_000
   h.helper.exitListener?.()
   assert.equal(h.service.phase, 'finalizing')
@@ -772,7 +815,7 @@ test('microphone failure with nothing heard ends cleanly and frees the lease', a
   const h = harness()
   h.service.toggle()
   await tick()
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   h.emit({ event: 'error', channel: 'mic', message: 'Microphone is not delivering audio' })
   assert.equal(h.service.phase, 'notice')
   assert.match(h.overlay.at(-1)?.title ?? '', /microphone/i)
@@ -785,7 +828,7 @@ test('words already heard survive a microphone error', async () => {
   const h = harness()
   h.service.toggle()
   await tick()
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   h.emit({ event: 'partial', channel: 'mic', text: 'half a sentence' })
   h.emit({ event: 'error', channel: 'mic', message: 'Microphone is not delivering audio' })
   assert.equal(h.service.phase, 'finalizing', 'drain instead of discard')
@@ -818,7 +861,7 @@ test('quitting mid-session cancels it and delivers nothing', async () => {
   const h = harness()
   h.service.toggle()
   await tick()
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   await h.service.dispose()
   h.emit({ event: 'final', channel: 'mic', text: 'after quit' })
   await tick()
@@ -835,7 +878,7 @@ const HOUR = 3_600_000
 
 async function ready(h: Harness): Promise<void> {
   await tick()
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   h.emit({ event: 'status', stage: 'transcribing' })
 }
 
@@ -908,7 +951,8 @@ test('start and stop tones follow the session, and the setting turns them off', 
   cancelled.service.toggle()
   await tick()
   cancelled.service.cancel()
-  assert.deepEqual(cancelled.sounds, ['start'], 'cancel makes no stop tone')
+  openMic(cancelled)
+  assert.deepEqual(cancelled.sounds, [], 'a late buffer after cancellation must stay silent')
 })
 
 test('two quick taps of the hold key latch hands-free; a third tap stops and types', async () => {
@@ -2270,7 +2314,7 @@ test('what a transform held is forgotten when dictation shuts down', async () =>
 async function startListening(h: Harness): Promise<void> {
   h.service.toggle()
   await tick()
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   await tick()
 }
 const lastLive = (h: Harness): OverlayView | undefined =>
@@ -2299,7 +2343,7 @@ test('the pill does not wait on the icon: it appears with the app only once the 
   const h = harness()
   h.service.toggle()
   await tick()
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   // Before the icon has loaded nothing is drawn, so the pill never flashes a placeholder.
   assert.ok(
     h.overlay
@@ -2666,7 +2710,7 @@ test('only my voice: an empty result after silenced speech says whose voices wer
   const h = harness({ settings: { onlyMyVoice: true }, voice: fakeVoice({ enrolled: true }) })
   h.service.toggle()
   await tick()
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   h.emit({ event: 'status', stage: 'transcribing' })
   h.clock.now += 1_000
   h.service.toggle()
@@ -2688,7 +2732,7 @@ test('only my voice: silence with nothing filtered is still just silence', async
   const h = harness({ settings: { onlyMyVoice: true }, voice: fakeVoice({ enrolled: true }) })
   h.service.toggle()
   await tick()
-  h.emit({ event: 'ready', channels: ['mic'] })
+  openMic(h)
   h.clock.now += 1_000
   h.service.toggle()
   h.emit({

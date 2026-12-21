@@ -399,24 +399,14 @@ export function soundTones(kind: SoundKind): Tone[] {
       ]
 }
 
-/**
- * Which sound, if any, a phase change calls for. A hold plays its start tone
- * only once recording really began, so an accidental tap stays silent.
- */
+/** Every trigger uses the start tone as a cue that microphone audio is flowing. */
 export function soundForTransition(
   previous: string,
   next: string,
-  trigger: string | null,
   enabled: boolean
 ): SoundKind | null {
   if (!enabled) return null
-  const resting = (phase: string): boolean =>
-    phase === 'idle' || phase === 'recovery' || phase === 'notice'
-  if (trigger === 'hold') {
-    if (previous === 'preparing' && next === 'recording') return 'start'
-  } else if (resting(previous) && next === 'preparing') {
-    return 'start'
-  }
+  if (previous === 'preparing' && next === 'recording') return 'start'
   if ((previous === 'recording' || previous === 'preparing') && next === 'finalizing') {
     return 'stop'
   }

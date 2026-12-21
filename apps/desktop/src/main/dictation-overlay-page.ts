@@ -44,7 +44,7 @@ ${overlayFontCss}
   .mid{flex:1;min-width:0;display:flex;align-items:center;gap:6px}
   .mid svg{flex:none}
   .active path.wave{stroke:var(--accent)}
-  .busy path.wave{stroke:var(--mute)}
+  .busy path.wave{stroke:var(--mute);stroke-width:4}
   /* the app the text will land in: a drawn arrow, then its own icon */
   .into{flex:none;display:flex;align-items:center;gap:5px}
   .into svg path{stroke:var(--mute);stroke-width:1.8}
@@ -249,10 +249,16 @@ ${overlayFontCss}
     if (view.mode === 'rest') {
       $('restWave').setAttribute('d', wave(56, 18, 3 + shown * 3, phase, 2.5))
     } else if (view.mode === 'session') {
-      const talking = view.tone === 'active'
-      const amp = talking ? 2 + shown * 9 : 1.6
       const vertical = view.edge !== 'bottom'
-      $('wave').setAttribute('d', wave(vertical ? 88 : Number($('midSvg').getAttribute('width')), 24, amp, phase, talking ? 4 : 2, vertical))
+      const length = vertical ? 88 : Number($('midSvg').getAttribute('width'))
+      // Even without status captions, a busy pill must never look live.
+      const path = view.tone === 'active'
+        ? wave(length, 24, 2 + shown * 9, phase, 4, vertical)
+        : [-8, 0, 8].map(offset => {
+            const pos = length / 2 + offset
+            return vertical ? 'M12 ' + pos + 'v0' : 'M' + pos + ' 12h0'
+          }).join(' ')
+      $('wave').setAttribute('d', path)
     }
   }
 
