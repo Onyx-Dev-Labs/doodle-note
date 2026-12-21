@@ -20,8 +20,8 @@ overrides:
   "proxy-addr@>=2.0.0 <2.0.8": 2.0.8
   "body-parser@>=2.0.0 <2.4.0": 2.4.0
   "ip-address@>=10.0.0 <10.7.4": 10.7.4
-  "hono@>=4.0.0 <4.13.11": 4.13.11
-  "@hono/node-server@>=2.0.0 <2.1.3": 2.1.3
+  "hono@>=4.0.0 <4.13.16": 4.13.16
+  "@hono/node-server@>=2.0.0 <2.1.6": 2.1.6
   "@xmldom/xmldom@>=0.7.0 <0.8.15": 0.8.15
   "qs@>=2.2.5 <6.16.1": 6.16.1
   "brace-expansion@>=1.0.0 <1.1.21": 1.1.21
@@ -29,7 +29,7 @@ overrides:
   "brace-expansion@>=5.0.0 <5.0.12": 5.0.12
   # GHSA-g3hv-75wg-m249: the fix exists only in 11.x, so every older line is
   # raised to it. Reached through ESLint and electron-builder tooling only.
-  "minimatch@>=3.0.0 <11.0.1": 11.0.4
+  "minimatch@>=3.0.0 <11.0.21": 11.0.21
   esbuild@<=0.24.2: 0.25.12
   postcss@<=8.5.22: 8.5.23
   postcss@8.4.31: 8.5.26
@@ -43,7 +43,12 @@ overrides:
   "fast-uri@>=3.0.0 <3.1.9": 3.1.9
   # Retain the already-locked patch; the old 3.3.18 floor would downgrade it.
   "nanoid@>=3.0.0 <3.3.20": 3.3.20
-  "tar@>=7.0.0 <=7.5.20": 7.5.21
+  "cross-spawn@>=7.0.0 <7.1.1": 7.1.1
+  "semver@>=5.0.0 <5.7.3": 5.7.3
+  "semver@>=6.0.0 <6.3.2": 6.3.2
+  "semver@>=7.0.0 <7.8.6": 7.8.6
+  # The archive fixes require tar 8. Packaging and CI run on Node 22+.
+  "tar@>=7.0.0 <8.0.2": 8.0.2
   "undici@>=6.0.0 <6.29.1": 6.29.1
   "undici@>=7.0.0 <7.30.1": 7.30.1
   # Includes @vercel/cli-config's exact 4.1.11 pin and AI/MCP SDK peers.

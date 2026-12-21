@@ -56,6 +56,9 @@ final class VoiceGate {
         var levelMargin: Float = 10
         /// Longest that undecided speech is held waiting for more of it.
         var maxHold = 24_000
+        /// Give a rejected opening up to 2.5s of context before committing
+        /// silence. A positive match or Stop releases it on the next analysis.
+        var openingHold = 40_000
         /// A voice still talking this close to the newest audio (frames) may
         /// be about to give enough speech to judge.
         var stillTalkingFrames = 18
@@ -161,6 +164,12 @@ final class VoiceGate {
         let pendingFrame = max(0, Int(Double(released - windowStart) / samplesPerFrame))
         let mayWait = !final && total - released < config.maxHold
 
+        // A short first embedding can look like a stranger. Once the audio
+        // is sent to ASR we cannot restore it, so re-evaluate a negative first
+        // verdict on the next window. Never relax the matching thresholds.
+        let recheckOpening = !final && stats.keptSpeechSamples == 0 && stats.droppedSpeechSamples == 0
+            && total - released < config.openingHold
+
         var frames = [Frame](repeating: .quiet, count: liveFrames)
         for speaker in seen.speakers {
             let active = (0..<min(liveFrames, speaker.active.count)).filter { speaker.active[$0] }
@@ -186,7 +195,7 @@ final class VoiceGate {
                         byLevel(level)
                         ?? (distance < (config.accept + config.reject) / 2 ? .keep : .drop)
                 }
-                if pending, verdict == .drop {
+                if pending, verdict == .drop, !recheckOpening {
                     log(
                         "voice gate: another voice (distance \(Self.short(distance)), "
                             + "level \(Self.short(level)) dB, yours \(ownLevelDb.map(Self.short) ?? "unknown"))")
@@ -197,7 +206,7 @@ final class VoiceGate {
                 verdict = .wait
             } else {
                 verdict = byLevel(level) ?? .keep
-                if pending, verdict == .drop {
+                if pending, verdict == .drop, !recheckOpening {
                     log("voice gate: quiet short speech dropped (level \(Self.short(level)) dB)")
                 }
             }
@@ -206,7 +215,8 @@ final class VoiceGate {
                 switch verdict {
                 case .keep: frames[frame] = .keep
                 case .wait: if frames[frame] != .keep { frames[frame] = .hold }
-                case .drop: if frames[frame] == .quiet { frames[frame] = .drop }
+                case .drop:
+                    if frames[frame] == .quiet { frames[frame] = recheckOpening ? .hold : .drop }
                 }
             }
         }

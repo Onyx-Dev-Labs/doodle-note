@@ -9,6 +9,14 @@ const RELEASES: Array<{
   highlights: string[];
 }> = [
   {
+    version: "1.0.2",
+    date: "Unreleased",
+    highlights: [
+      "Bark on Mac waits for microphone audio before playing the start chime and showing the live waveform. Three dots mean Bark is still starting or finishing",
+      "Only my voice double-checks the opening words if it initially mistakes you for another speaker",
+    ],
+  },
+  {
     version: "1.0.1",
     date: "November 12, 2026",
     highlights: [

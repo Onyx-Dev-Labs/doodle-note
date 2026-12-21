@@ -252,24 +252,18 @@ test('start and stop sounds are short, quiet, and mirror each other', () => {
   assert.ok(stop[1]!.freq < stop[0]!.freq, 'stop falls')
 })
 
-test('soundForTransition: start on a fresh session, stop on finishing, silence otherwise', () => {
-  assert.equal(soundForTransition('idle', 'preparing', 'toggle', true), 'start')
-  assert.equal(soundForTransition('notice', 'preparing', 'pill', true), 'start')
-  assert.equal(soundForTransition('recovery', 'preparing', 'handsfree', true), 'start')
-  assert.equal(soundForTransition('recording', 'finalizing', 'toggle', true), 'stop')
-  assert.equal(soundForTransition('preparing', 'finalizing', 'toggle', true), 'stop')
-  assert.equal(soundForTransition('recording', 'idle', 'toggle', true), null, 'cancel is silent')
-  assert.equal(soundForTransition('finalizing', 'cleaning', 'toggle', true), null)
-  assert.equal(soundForTransition('idle', 'preparing', 'toggle', false), null, 'setting off')
-  assert.equal(soundForTransition('recording', 'finalizing', 'toggle', false), null)
-})
-
-test('soundForTransition: a hold sounds only once recording really began', () => {
-  assert.equal(soundForTransition('idle', 'preparing', 'hold', true), null)
-  assert.equal(soundForTransition('preparing', 'recording', 'hold', true), 'start')
-  assert.equal(soundForTransition('preparing', 'idle', 'hold', true), null, 'a discarded tap')
-  assert.equal(soundForTransition('recording', 'finalizing', 'hold', true), 'stop')
-  assert.equal(soundForTransition('preparing', 'recording', 'toggle', true), null)
+test('soundForTransition: only cue speech once recording starts', () => {
+  for (const phase of ['idle', 'notice', 'recovery']) {
+    assert.equal(soundForTransition(phase, 'preparing', true), null)
+  }
+  assert.equal(soundForTransition('preparing', 'recording', true), 'start')
+  assert.equal(soundForTransition('preparing', 'recording', false), null)
+  assert.equal(soundForTransition('preparing', 'idle', true), null, 'a discarded tap')
+  assert.equal(soundForTransition('recording', 'finalizing', true), 'stop')
+  assert.equal(soundForTransition('preparing', 'finalizing', true), 'stop')
+  assert.equal(soundForTransition('recording', 'idle', true), null, 'cancel is silent')
+  assert.equal(soundForTransition('finalizing', 'cleaning', true), null)
+  assert.equal(soundForTransition('recording', 'finalizing', false), null)
 })
 
 test('shortcutsCollide ignores case and spacing; empty never collides', () => {
