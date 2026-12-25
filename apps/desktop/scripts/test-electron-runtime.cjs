@@ -5,7 +5,19 @@ const { resolve } = require('node:path')
 const executable = process.argv[2] ? resolve(process.argv[2]) : require('electron')
 const result = spawnSync(
   executable,
-  ['--import', 'tsx', '--test', 'src/main/win-audio-recorder.test.ts'],
+  [
+    '--import',
+    'tsx',
+    '--test',
+    'src/main/win-audio-recorder.test.ts',
+    'src/main/audio-recovery.test.ts',
+    'src/main/win-recording-safety.test.ts',
+    'src/main/win-pcm-worklet.test.ts',
+    'src/main/win-streaming.test.ts',
+    'src/main/windows-whisper-model.test.ts',
+    'src/main/transcript-refinement.test.ts',
+    'src/renderer/src/lib/win-capture.test.ts'
+  ],
   {
     cwd: resolve(__dirname, '..'),
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },

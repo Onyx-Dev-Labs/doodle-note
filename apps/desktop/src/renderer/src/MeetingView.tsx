@@ -322,7 +322,7 @@ export default function MeetingView({
     seekToSegment,
     onLoadedMetadata,
     advance
-  } = useMeetingAudioPlayer(window.audio)
+  } = useMeetingAudioPlayer(window.audio, transcriptOpen && !ACTIVE_PHASES.includes(state.phase))
   const [playingSegId, setPlayingSegId] = useState<string | null>(null)
   const [retranscribing, setRetranscribing] = useState(false)
   const [inputDevices, setInputDevices] = useState<EngineInputDevice[]>([])
@@ -1555,6 +1555,11 @@ export default function MeetingView({
         </div>
       </div>
 
+      {phase === 'recording' && state.statusText && !state.error && (
+        <div className="toast" role="status">
+          {state.statusText}
+        </div>
+      )}
       {state.error && (
         <div className="toast" role="alert">
           <span>{state.error}</span>

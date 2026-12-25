@@ -15,7 +15,10 @@ interface MeetingAudioPlayer {
 }
 
 /** Own the selected recording and its blob for one mounted meeting. */
-export function useMeetingAudioPlayer(audio: Pick<AudioApi, 'read'>): MeetingAudioPlayer {
+export function useMeetingAudioPlayer(
+  audio: Pick<AudioApi, 'read'>,
+  enabled = true
+): MeetingAudioPlayer {
   const [{ parts: audioParts, selectedUrl }, setSelection] = useState<{
     parts: AudioPart[]
     selectedUrl: string | null
@@ -43,22 +46,34 @@ export function useMeetingAudioPlayer(audio: Pick<AudioApi, 'read'>): MeetingAud
     // Clear a previous lease, including A → B → A while B's read is pending.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setLoaded(null)
-    if (!selectedUrl) return
+    if (!selectedUrl || !enabled) return
     let objectUrl: string | null = null
     let cancelled = false
-    audio
-      .read(selectedUrl)
-      .then((data) => {
-        if (cancelled || !data) return
-        objectUrl = URL.createObjectURL(new Blob([data.bytes as BlobPart], { type: data.mime }))
-        setLoaded({ url: selectedUrl, src: objectUrl })
-      })
-      .catch(() => {})
+    // Bound each IPC copy and discard partial reads when selection changes.
+    async function load(url: string): Promise<void> {
+      const pieces: Blob[] = []
+      let offset = 0
+      let total: number | undefined
+      let type = ''
+      do {
+        const data = await audio.read(url, offset)
+        if (cancelled || !data?.bytes.length || (total !== undefined && total !== data.totalBytes))
+          return
+        total = data.totalBytes
+        type = data.mime
+        pieces.push(new Blob([data.bytes as BlobPart]))
+        offset += data.bytes.length
+      } while (offset < total)
+      if (offset !== total) return
+      objectUrl = URL.createObjectURL(new Blob(pieces, { type }))
+      setLoaded({ url, src: objectUrl })
+    }
+    void load(selectedUrl).catch(() => {})
     return () => {
       cancelled = true
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [selectedUrl, audio])
+  }, [selectedUrl, audio, enabled])
 
   const seekPart = (url: string, seconds: number): void => {
     const el = audioRef.current

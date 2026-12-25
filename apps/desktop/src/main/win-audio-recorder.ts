@@ -1,6 +1,9 @@
 import {
   closeSync,
   existsSync,
+  fsyncSync,
+  fstatSync,
+  renameSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -50,7 +53,14 @@ export class WinSessionRecorder {
   private readonly channels = new Map<string, ChannelState>()
   private readonly epochs: Record<string, number> = {}
 
-  constructor(readonly dir: string) {}
+  constructor(
+    readonly dir: string,
+    private readonly onWriteFailure?: (channel: string) => void
+  ) {}
+
+  get incomplete(): boolean {
+    return [...this.channels.values()].some((state) => state.dead)
+  }
 
   private get checkpointsDir(): string {
     return join(this.dir, 'checkpoints')
@@ -75,7 +85,7 @@ export class WinSessionRecorder {
         state.fd = openSync(join(this.checkpointsDir, name), 'w')
         state.chunkFrames = 0
       }
-      writeSync(state.fd, Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength))
+      writeAll(state.fd, Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength))
       state.chunkFrames += samples.length
       if (state.chunkFrames >= CHUNK_FRAMES) {
         closeSync(state.fd)
@@ -92,6 +102,7 @@ export class WinSessionRecorder {
         state.fd = null
       }
       state.dead = true
+      this.onWriteFailure?.(channel)
     }
   }
 
@@ -135,6 +146,32 @@ export class WinSessionRecorder {
   }
 }
 
+function writeAll(fd: number, bytes: Buffer): void {
+  let offset = 0
+  while (offset < bytes.length) {
+    const count = writeSync(fd, bytes, offset, bytes.length - offset)
+    if (!count) throw new Error('Audio write made no progress')
+    offset += count
+  }
+}
+
+// Only inspect our fixed-format PCM files in sessions with Windows checkpoints.
+// A previous release wrote the full advertised length before writing any PCM.
+export function incompleteWinWav(path: string): boolean {
+  const fd = openSync(path, 'r')
+  try {
+    const header = Buffer.alloc(44)
+    if (readSync(fd, header, 0, 44, 0) !== 44) return true
+    return (
+      header.toString('ascii', 0, 4) === 'RIFF' &&
+      header.toString('ascii', 8, 12) === 'WAVE' &&
+      fstatSync(fd).size < header.readUInt32LE(4) + 8
+    )
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /**
  * Merge a session directory's raw-PCM checkpoints into audio.wav and delete
  * them. Safe on a directory left behind by a crash. Yields to the event loop
@@ -145,7 +182,8 @@ export async function mergeWinSession(dir: string): Promise<WinMergedAudio | nul
   let names: string[]
   try {
     names = readdirSync(checkpointsDir)
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     return null
   }
 
@@ -198,41 +236,71 @@ export async function mergeWinSession(dir: string): Promise<WinMergedAudio | nul
   if (totalFrames === 0) return null
 
   const outPath = join(dir, 'audio.wav')
-  const fd = openSync(outPath, 'w')
-  try {
-    writeSync(fd, wavHeader(totalFrames, outChannels))
-    const blockFrames = 65_536
-    const channelBuf = readers.map(() => new Float32Array(blockFrames))
-    const pcm = Buffer.alloc(blockFrames * 2 * outChannels)
-    for (let frame = 0; frame < totalFrames; frame += blockFrames) {
-      const n = Math.min(blockFrames, totalFrames - frame)
-      readers.forEach((reader, i) => {
-        channelBuf[i]!.fill(0)
-        reader.fill(channelBuf[i]!, n)
-      })
-      for (let i = 0; i < n; i++) {
-        for (let c = 0; c < outChannels; c++) {
-          // Extra source channels (never expected) fold onto the right.
-          const foldExtras = c === outChannels - 1 && readers.length > outChannels
-          const v = foldExtras ? mixExtra(channelBuf, outChannels, i) : channelBuf[c]![i]!
-          const clamped = Math.max(-1, Math.min(1, v))
-          pcm.writeInt16LE(Math.round(clamped * 32_767), (i * outChannels + c) * 2)
-        }
-      }
-      writeSync(fd, pcm, 0, n * 2 * outChannels)
-      // Keep the main process responsive during long merges.
-      await new Promise((resolve) => setImmediate(resolve))
-    }
-  } finally {
-    closeSync(fd)
-    // The final read can end exactly at the requested frame count, without
-    // another read returning EOF. Close every input before deleting chunks:
-    // Electron on Windows rejects deletion while those handles are open.
-    for (const reader of readers) reader.close()
+  const expectedSize = 44 + totalFrames * outChannels * 2
+  // A legacy partial file may be the only copy of samples if checkpoints
+  // have since been removed. Never replace it with a shorter reconstruction.
+  if (
+    existsSync(outPath) &&
+    (!incompleteWinWav(outPath) || statSync(outPath).size > expectedSize)
+  ) {
+    return null
   }
+  const staging = join(dir, 'audio.wav.partial')
+  try {
+    const fd = openSync(staging, 'w')
+    try {
+      writeAll(fd, wavHeader(totalFrames, outChannels))
+      const blockFrames = 65_536
+      const channelBuf = readers.map(() => new Float32Array(blockFrames))
+      const pcm = Buffer.alloc(blockFrames * 2 * outChannels)
+      for (let frame = 0; frame < totalFrames; frame += blockFrames) {
+        const n = Math.min(blockFrames, totalFrames - frame)
+        readers.forEach((reader, i) => {
+          channelBuf[i]!.fill(0)
+          reader.fill(channelBuf[i]!, n)
+        })
+        for (let i = 0; i < n; i++) {
+          for (let c = 0; c < outChannels; c++) {
+            // Extra source channels (never expected) fold onto the right.
+            const foldExtras = c === outChannels - 1 && readers.length > outChannels
+            const v = foldExtras ? mixExtra(channelBuf, outChannels, i) : channelBuf[c]![i]!
+            const clamped = Math.max(-1, Math.min(1, v))
+            pcm.writeInt16LE(Math.round(clamped * 32_767), (i * outChannels + c) * 2)
+          }
+        }
+        writeAll(fd, pcm.subarray(0, n * 2 * outChannels))
+        // Keep the main process responsive during long merges.
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+      if (fstatSync(fd).size !== expectedSize) {
+        throw new Error('Incomplete audio merge')
+      }
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+      // The final read can end exactly at the requested frame count, without
+      // another read returning EOF. Close every input before deleting chunks:
+      // Electron on Windows rejects deletion while those handles are open.
+      for (const reader of readers) reader.close()
+    }
 
-  rmSync(checkpointsDir, { recursive: true, force: true })
-  rmSync(join(dir, 'manifest.json'), { force: true })
+    renameSync(staging, outPath)
+  } catch (error) {
+    // Free partial output on a full disk so transcript persistence can still run.
+    try {
+      rmSync(staging, { force: true })
+    } catch {
+      /* overwritten on the next recovery attempt */
+    }
+    throw error
+  }
+  // A cleanup failure after publication must not suppress the saved-audio event.
+  try {
+    rmSync(checkpointsDir, { recursive: true, force: true })
+    rmSync(join(dir, 'manifest.json'), { force: true })
+  } catch {
+    console.warn('[win-audio] Could not remove merged checkpoints')
+  }
   return {
     durationMs: Math.round((totalFrames * 1000) / SAMPLE_RATE),
     startEpochMs
@@ -270,6 +338,7 @@ class ChannelChunkReader {
   readonly totalFrames: number
   private silenceRemaining: number
   private fileIndex = 0
+  private remaining: number[] = []
   private fd: number | null = null
   private readonly scratch = Buffer.alloc(65_536 * 4)
 
@@ -280,11 +349,11 @@ class ChannelChunkReader {
     this.silenceRemaining = silencePrefixFrames
     let frames = silencePrefixFrames
     for (const file of files) {
-      try {
-        frames += Math.floor(statSync(file).size / 4)
-      } catch {
-        // unreadable chunk — skipped at read time too
-      }
+      const stat = statSync(file)
+      if (!stat.isFile()) throw new Error('Invalid audio checkpoint')
+      const count = Math.floor(stat.size / 4)
+      this.remaining.push(count)
+      frames += count
     }
     this.totalFrames = frames
   }
@@ -306,29 +375,22 @@ class ChannelChunkReader {
         produced += n // target is pre-zeroed
         continue
       }
-      if (this.fd === null) {
-        if (this.fileIndex >= this.files.length) return
-        try {
-          this.fd = openSync(this.files[this.fileIndex]!, 'r')
-        } catch {
-          this.fileIndex += 1
-          continue
-        }
-        this.fileIndex += 1
-      }
-      const wantBytes = Math.min((frames - produced) * 4, this.scratch.length)
-      let got = 0
-      try {
-        got = readSync(this.fd, this.scratch, 0, wantBytes, null)
-      } catch {
-        got = 0
-      }
-      if (got < 4) {
-        closeSync(this.fd)
-        this.fd = null
+      if (this.fileIndex >= this.files.length) return
+      const left = this.remaining[this.fileIndex]!
+      if (left === 0) {
+        this.close()
+        this.fileIndex++
         continue
       }
-      const gotFrames = Math.floor(got / 4)
+      this.fd ??= openSync(this.files[this.fileIndex]!, 'r')
+      const gotFrames = Math.min(frames - produced, left, this.scratch.length / 4)
+      let offset = 0
+      while (offset < gotFrames * 4) {
+        const count = readSync(this.fd, this.scratch, offset, gotFrames * 4 - offset, null)
+        if (!count) throw new Error('Audio checkpoint shortened during merge')
+        offset += count
+      }
+      this.remaining[this.fileIndex] = left - gotFrames
       for (let i = 0; i < gotFrames; i++) {
         target[produced + i] = this.scratch.readFloatLE(i * 4)
       }

@@ -712,8 +712,8 @@ const audioApi: AudioApi = {
     return ipcRenderer.invoke(AUDIO_LIST_CHANNEL, meetingId) as Promise<AudioPart[]>
   },
 
-  read(url: string): Promise<AudioFileData | null> {
-    return ipcRenderer.invoke(AUDIO_READ_CHANNEL, url) as Promise<AudioFileData | null>
+  read(url: string, offset?: number): Promise<AudioFileData | null> {
+    return ipcRenderer.invoke(AUDIO_READ_CHANNEL, url, offset) as Promise<AudioFileData | null>
   },
 
   deleteFor(meetingId: string): Promise<void> {

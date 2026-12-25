@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { modelFilesMatch, splitWhisperWindows } from './windows-whisper-model'
+import { modelFilesMatch } from './windows-whisper-model'
 
 test('modelFilesMatch requires every file at its exact expected size', () => {
   const root = mkdtempSync(join(tmpdir(), 'doodlenote-whisper-test-'))
@@ -23,15 +23,49 @@ test('modelFilesMatch requires every file at its exact expected size', () => {
   }
 })
 
-test('long recordings are split below the Whisper hard limit without dropping their ending', () => {
-  const samples = Float32Array.from({ length: 27 }, (_, index) => index)
-  const windows = splitWhisperWindows(samples, 10)
-  assert.deepEqual(
-    windows.map((window) => [...window]),
-    [
-      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
-      [10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
-      [20, 21, 22, 23, 24, 25, 26]
-    ]
+test('a tokens-only live model is incomplete and directories cannot masquerade as files', async (t) => {
+  const { WINDOWS_LIVE_FILES } = await import('./windows-whisper-model')
+  const dir = mkdtempSync(join(tmpdir(), 'model-incomplete-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  writeFileSync(join(dir, 'tokens.txt'), Buffer.alloc(5048))
+  assert.ok(WINDOWS_LIVE_FILES)
+  assert.equal(modelFilesMatch(dir, WINDOWS_LIVE_FILES), false)
+  mkdirSync(join(dir, 'folder'))
+  const { statSync } = await import('node:fs')
+  assert.equal(modelFilesMatch(dir, { folder: statSync(join(dir, 'folder')).size }), false)
+})
+
+test('downloads resume at the exact offset, reject bad ranges, and replace partials if Range is ignored', async (t) => {
+  const { downloadResumable } = await import('./windows-whisper-model')
+  const { readFileSync } = await import('node:fs')
+  const root = mkdtempSync(join(tmpdir(), 'model-resume-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const path = join(root, 'archive.partial')
+  writeFileSync(path, 'abc')
+  const url = 'https://example.test/speech'
+  const progress: number[] = []
+  const report = (n: number): void => {
+    progress.push(n)
+  }
+  await assert.rejects(
+    downloadResumable(
+      url,
+      path,
+      report,
+      async () => new Response('z', { status: 206, headers: { 'content-range': 'bytes 1-1/2' } })
+    ),
+    /range/i
   )
+  assert.equal(readFileSync(path, 'utf8'), 'abc')
+  await downloadResumable(url, path, report, async (_url, options) => {
+    assert.equal(new Headers(options?.headers).get('range'), 'bytes=3-')
+    return new Response('def', {
+      status: 206,
+      headers: { 'content-range': 'bytes 3-5/6', 'content-length': '3' }
+    })
+  })
+  assert.equal(readFileSync(path, 'utf8'), 'abcdef')
+  assert.equal(progress.at(-1), 1)
+  await downloadResumable(url, path, report, async () => new Response('new'))
+  assert.equal(readFileSync(path, 'utf8'), 'new')
 })

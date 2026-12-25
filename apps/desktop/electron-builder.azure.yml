@@ -1,0 +1,12 @@
+# Opt-in only. The parent supplies NSIS, production fuses and the file allowlist.
+extends: ./electron-builder.yml
+forceCodeSigning: true
+win:
+  azureSignOptions:
+    publisherName: Onyx Dev Labs LLC
+    endpoint: https://eus.codesigning.azure.net/
+    codeSigningAccountName: onyx-doodlenote-signing
+    certificateProfileName: doodlenote-windows
+    fileDigest: SHA256
+    timestampDigest: SHA256
+    timestampRfc3161: http://timestamp.acs.microsoft.com

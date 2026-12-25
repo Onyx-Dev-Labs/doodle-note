@@ -20,7 +20,12 @@ import './assets/sidebar-redesign.css'
 import { COMMUNITY_LABEL, openCommunity } from './lib/community'
 import { isOnboardingDone, isSetupWizardDone, markSetupWizardDone } from './lib/onboarding'
 import FirstRunWizard from './FirstRunWizard'
-import { startWinCapture, stopWinCapture, switchWinInputDevice } from './lib/win-capture'
+import {
+  setWinCaptureSuspended,
+  startWinCapture,
+  stopWinCapture,
+  switchWinInputDevice
+} from './lib/win-capture'
 import { decodeWinBatchAudio, cancelWinBatchAudio } from './lib/win-batch-decode'
 import {
   CalendarIcon,
@@ -147,8 +152,10 @@ function App(): React.JSX.Element {
         )
       } else if (control.action === 'switch-input') {
         void switchWinInputDevice(control.sessionId, control.inputDevice)
+      } else if (control.action === 'suspend' || control.action === 'resume') {
+        setWinCaptureSuspended(control.sessionId, control.action === 'suspend')
       } else {
-        stopWinCapture(control.sessionId)
+        void stopWinCapture(control.sessionId)
       }
     })
   }, [])
