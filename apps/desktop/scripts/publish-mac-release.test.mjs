@@ -247,7 +247,13 @@ for (const damage of [
     if (damage === 'wrong digest') await writeFile(path.join(f.dir, zip), 'changed signed bytes')
     if (damage === 'symlink') {
       await rm(path.join(f.dir, zip))
-      await symlink(path.join(f.dir, dmg), path.join(f.dir, zip))
+      // A junction exercises the same lstat rejection without requiring the
+      // Windows privilege to create file symlinks.
+      if (process.platform === 'win32') {
+        const target = path.join(f.dir, 'linked-directory')
+        await mkdir(target)
+        await symlink(target, path.join(f.dir, zip), 'junction')
+      } else await symlink(path.join(f.dir, dmg), path.join(f.dir, zip))
     }
     if (damage === 'bad manifest') {
       const bad = Buffer.from(f.files[feed].toString().replace(`path: ${zip}`, `path: ../${zip}`))
@@ -258,7 +264,9 @@ for (const damage of [
       )
     }
     const transport = fakeTransport()
-    await assert.rejects(publishMacRelease({ ...f.options, transport }))
+    const attempt = publishMacRelease({ ...f.options, transport })
+    if (damage === 'symlink') await assert.rejects(attempt, /Not a regular file/)
+    else await assert.rejects(attempt)
     assert.deepEqual(transport.events, [])
   })
 }
@@ -601,6 +609,10 @@ test('explicit --win preserves legacy Windows selection/options/staging and neve
     path.join(scripts, 'publish-mac-release.mjs'),
     'export function publishMacRelease() { throw new Error("Mac must not run") }'
   )
+  await writeFile(
+    path.join(scripts, 'verify-windows-candidate.mjs'),
+    'export async function verifyWindowsRelease() {}'
+  )
   await writeFile(path.join(desktop, 'package.json'), JSON.stringify({ version }))
   await writeFile(
     path.join(sdk, 'package.json'),
@@ -627,6 +639,8 @@ test('explicit --win preserves legacy Windows selection/options/staging and neve
   for (const [name, bytes] of Object.entries({
     ...windows,
     ...f.files,
+    [`DoodleNote-${version}-beta-setup.exe`]: 'unrelated beta',
+    [`DoodleNote-${version}0-setup.exe`]: 'different version',
     'DoodleNote-0.4.33-setup.exe': 'old installer'
   })) {
     await writeFile(path.join(release, name), bytes)
@@ -652,6 +666,7 @@ test('explicit --win preserves legacy Windows selection/options/staging and neve
       .map((name) => `updates/${name}`)
       .sort()
   )
+  assert.equal(writes.at(-1).key, 'updates/latest.yml')
   for (const write of writes) {
     assert.equal(write.body, windows[write.key.slice(8)])
     assert.deepEqual(write.options, {

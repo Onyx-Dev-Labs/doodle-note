@@ -123,3 +123,16 @@ test('channel warnings survive lifecycle copy without stopping transcription or 
   const ended = { ...state, phase: 'ended' as const }
   assert.equal(applyCaptureStatus(ended, { ...stale, captureId: 'current' }), ended)
 })
+
+test('interrupted capture warns until fresh audio arrives and cannot reopen finishing sessions', () => {
+  const state = { phase: 'recording' as const, statusText: '', transcribing: true }
+  const waiting = applyCaptureStatus(state, { event: 'status', stage: 'capture_reconnecting' })
+  assert.match(waiting.statusText, /reconnect/i)
+  const resumed = applyCaptureStatus(waiting, { event: 'status', stage: 'capture_reconnected' })
+  assert.equal(resumed.statusText, '')
+  const finishing = { ...waiting, phase: 'finishing' as const }
+  assert.equal(
+    applyCaptureStatus(finishing, { event: 'status', stage: 'capture_reconnected' }),
+    finishing
+  )
+})

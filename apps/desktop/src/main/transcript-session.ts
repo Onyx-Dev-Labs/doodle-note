@@ -8,7 +8,7 @@ import type {
   TranscriptSegment
 } from '../shared/engine-events'
 import { SegmentAssembler } from './segmenter'
-import { reconcileRefinedTranscript } from './transcript-refinement'
+import { reconcileRefinedTranscript, usableRefinement } from './transcript-refinement'
 import type { SavedAudioFailures } from '@repo/meetings-store/types'
 
 /**
@@ -120,8 +120,11 @@ export class TranscriptSession {
       case 'refined':
         if (this.assembler) {
           this.publish(this.assembler.flush())
+          for (const transcript of ev.transcripts) {
+            if (usableRefinement(this.segments, transcript))
+              this.finals[transcript.channel] = transcript.text
+          }
           this.segments = reconcileRefinedTranscript(this.segments, ev.transcripts)
-          for (const transcript of ev.transcripts) this.finals[transcript.channel] = transcript.text
           this.persistCheckpoint(false)
           this.broadcast({ event: 'segments-replaced', segments: this.segments })
         }

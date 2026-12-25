@@ -11,6 +11,7 @@ import {
   statSync,
   writeFileSync
 } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { protocol } from 'electron'
 import {
@@ -25,7 +26,7 @@ import {
   type AudioUsage
 } from '../shared/audio-api'
 import type { EngineAudioEvent } from '../shared/engine-events'
-import { isWinCheckpointDir, mergeWinSession } from './win-audio-recorder'
+import { incompleteWinWav, isWinCheckpointDir, mergeWinSession } from './win-audio-recorder'
 import { batchChannelsForPart } from './import-channels'
 import { AUDIO_FILES, importedPlaybackFilename, playbackMime } from './import-media'
 
@@ -75,24 +76,44 @@ export class AudioService {
     libraryIpc.handle(AUDIO_LIST_CHANNEL, (_event, meetingId: unknown) =>
       this.list(String(meetingId ?? ''))
     )
-    // Playback bytes travel over IPC, not the protocol: Chromium's media
-    // loader through protocol.handle failed three different ways (resumed
-    // loads corrupted, tail requests for moov-at-end files, CORS on fetch).
-    // A structured-clone copy of a local file is fast and boring.
-    libraryIpc.handle(AUDIO_READ_CHANNEL, (_event, url: unknown): AudioFileData | null => {
-      const resolved = this.resolvePartUrl(String(url ?? ''))
-      if (!resolved) return null
-      try {
-        return { bytes: readFileSync(resolved.path), mime: resolved.mime }
-      } catch {
-        return null
-      }
-    })
+    libraryIpc.handle(AUDIO_READ_CHANNEL, (_event, url: unknown, offset: unknown) =>
+      this.readPart(String(url ?? ''), offset)
+    )
     libraryIpc.handle(AUDIO_DELETE_CHANNEL, (_event, meetingId: unknown) =>
       this.deleteFor(String(meetingId ?? ''))
     )
     libraryIpc.handle(AUDIO_CLEAR_ALL_CHANNEL, () => this.clearAll())
     libraryIpc.handle(AUDIO_USAGE_CHANNEL, () => this.usage())
+  }
+
+  /** Bound each IPC copy, including multi-hour WAVs. Omitted offsets keep
+   * compatibility with existing callers that request the entire part. */
+  async readPart(url: string, offset?: unknown): Promise<AudioFileData | null> {
+    const resolved = this.resolvePartUrl(url)
+    if (
+      !resolved ||
+      (offset !== undefined &&
+        (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0))
+    )
+      return null
+    try {
+      const file = await open(resolved.path, 'r')
+      try {
+        const totalBytes = (await file.stat()).size
+        if (offset === undefined)
+          return { bytes: await file.readFile(), totalBytes, mime: resolved.mime }
+        if (offset >= totalBytes) return null
+        const buffer = Buffer.alloc(Math.min(4 * 1024 * 1024, totalBytes - offset))
+        const { bytesRead } = await file.read(buffer, 0, buffer.length, offset)
+        return bytesRead
+          ? { bytes: buffer.subarray(0, bytesRead), totalBytes, mime: resolved.mime }
+          : null
+      } finally {
+        await file.close()
+      }
+    } catch {
+      return null
+    }
   }
 
   /** Validate a doodle-audio:// part URL; null unless it maps to a real file. */
@@ -347,13 +368,22 @@ export class AudioService {
         // The delayed startup scan can run after the user begins recording.
         // Its open checkpoints belong to the live host, not crash recovery.
         if (dir === this.activeSessionDir) continue
-        if (audioFileIn(dir) !== null) continue
         const checkpoints = join(dir, 'checkpoints')
+        const file = audioFileIn(dir)
+        if (file) {
+          if (file !== 'audio.wav' || !isWinCheckpointDir(checkpoints)) continue
+          try {
+            if (incompleteWinWav(join(dir, file))) orphans.push({ dir, meetingId: meeting })
+          } catch {
+            // The file may be locked. Never replace audio we cannot inspect.
+          }
+          continue
+        }
         let chunkCount = 0
         try {
           chunkCount = readdirSync(checkpoints).length
-        } catch {
-          // no checkpoints dir at all
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') continue
         }
         if (chunkCount === 0) {
           // No merged audio and no chunk data: a session that never captured

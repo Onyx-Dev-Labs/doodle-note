@@ -52,6 +52,7 @@ export interface AudioUsage {
 
 /** A recording's raw bytes + MIME, for blob-based playback in the renderer. */
 export interface AudioFileData {
+  totalBytes: number
   bytes: Uint8Array
   mime: string
 }
@@ -61,7 +62,7 @@ export interface AudioApi {
   list(meetingId: string): Promise<AudioPart[]>
   onChanged(cb: (change: AudioChanged) => void): () => void
   /** Read a part (by its doodle-audio:// url) for playback; null = gone. */
-  read(url: string): Promise<AudioFileData | null>
+  read(url: string, offset?: number): Promise<AudioFileData | null>
   deleteFor(meetingId: string): Promise<void>
   clearAll(): Promise<void>
   usage(): Promise<AudioUsage>

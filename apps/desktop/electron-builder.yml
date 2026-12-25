@@ -1,4 +1,5 @@
 appId: com.doodlenote.desktop
+afterPack: ./scripts/windows-runtime.cjs
 productName: DoodleNote
 copyright: Copyright © 2026 Onyx Dev Labs
 directories:
@@ -20,6 +21,8 @@ extraResources:
     to: mcp/package.json
 # Native addons load their binaries from real files on disk.
 asarUnpack:
+  - "**/node_modules/koffi/**"
+  - "**/node_modules/@koromix/koffi-win32-x64/**"
   - "**/node_modules/node-llama-cpp/**"
   - "**/node_modules/@node-llama-cpp/**"
   - "**/node_modules/sherpa-onnx-node/**"
@@ -58,6 +61,8 @@ mac:
     - "!**/node_modules/@node-llama-cpp/linux-*/**"
     - "!**/node_modules/@node-llama-cpp/mac-x64/**"
     - "!**/node_modules/sherpa-onnx-*/**"
+    - "!**/node_modules/koffi/**"
+    - "!**/node_modules/@koromix/**"
   target:
     - target: dir
       arch:
@@ -112,15 +117,23 @@ win:
   # Ship CPU + Vulkan llama binaries (Vulkan covers most Windows GPUs for
   # local note generation); CUDA variants add >500MB for little test value.
   files:
+    # Platform patterns replace the shared allowlist. Do not embed an older
+    # installer or the inspector-enabled QA build in the release archive.
+    - out/**
     - "!**/node_modules/@node-llama-cpp/mac-*/**"
     - "!**/node_modules/@node-llama-cpp/linux-*/**"
     - "!**/node_modules/@node-llama-cpp/win-arm64/**"
     - "!**/node_modules/@node-llama-cpp/win-x64-cuda/**"
     - "!**/node_modules/@node-llama-cpp/win-x64-cuda-ext/**"
+    - "!**/node_modules/@reflink/reflink-darwin-*/**"
+    - "!**/node_modules/@reflink/reflink-linux-*/**"
+    - "!**/node_modules/@reflink/reflink-win32-arm64-msvc/**"
+    - "!**/node_modules/@koromix/koffi-darwin-*/**"
+    - "!**/node_modules/@koromix/koffi-linux-*/**"
+    - "!**/node_modules/@koromix/koffi-win32-arm64/**"
     - "!**/node_modules/sherpa-onnx-darwin-*/**"
     - "!**/node_modules/sherpa-onnx-linux-*/**"
-  # Unsigned for now (no Authenticode cert) — SmartScreen will warn on
-  # install; testers click "More info → Run anyway".
+  # Production publication verifies both signatures after packaging.
 nsis:
   oneClick: true
   perMachine: false

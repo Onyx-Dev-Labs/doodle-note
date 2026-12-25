@@ -44,7 +44,7 @@ export function initAutoUpdater(
    * False for the development lineage: it has no update feed, never checks one,
    * and reports itself as unsupported rather than reaching production services.
    */
-  options: { enabled: boolean } = { enabled: true }
+  options: { enabled: boolean; recordingBusy?: () => boolean } = { enabled: true }
 ): void {
   let readyNotification: Notification | null = null
   let previousStatus: UpdateState['status'] | undefined
@@ -88,7 +88,7 @@ export function initAutoUpdater(
   )
 
   const installNow = async (): Promise<void> => {
-    if (quittingForUpdate || !coordinator.beginInstall()) return
+    if (quittingForUpdate || !coordinator.beginInstall(options.recordingBusy?.() ?? false)) return
     quittingForUpdate = true
     // The update quit must be a NORMAL quit (the installer takes over after
     // it), so the hard-exit workaround doesn't protect this path — unload

@@ -5,6 +5,13 @@ name: CI
 # but kills every Vercel deploy with ERR_PNPM_OUTDATED_LOCKFILE — silently,
 # since nothing was watching deploy status. Fail the PR instead.
 on:
+  workflow_dispatch:
+    inputs:
+      windows_minutes:
+        description: Synthetic Windows recording duration in minutes (0 runs only the short test)
+        type: choice
+        default: '0'
+        options: ['0', '120', '240']
   pull_request:
   push:
     branches: [main]
@@ -87,17 +94,14 @@ jobs:
 
   # A Linux typecheck cannot prove that Electron packaged the Windows native
   # addons. Build the actual NSIS updater on every PR and retain it for native
-  # Windows smoke testing. CSC_LINK/CSC_KEY_PASSWORD sign it automatically
-  # once the repository's Authenticode certificate secrets are configured.
-  # Same-repo PRs and pushes to main only. Fork PRs still get the Ubuntu
+  # Windows smoke testing. Only pushes to main can sign the hardened installer.
+  # Manual QA and same-repo PRs run unsigned. Fork PRs still get the Ubuntu
   # typecheck/test job; they must not produce a downloadable installer
   # artifact from untrusted code.
   windows-package:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: windows-latest
-    env:
-      CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
-      CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 360 || 45 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -117,36 +121,61 @@ jobs:
       - name: Desktop tests
         run: pnpm --filter desktop test
 
-      # The packaged-app smokes below attach through Playwright, which needs the
-      # Node inspector fuse that electron-builder.yml turns off. Only this CI
-      # test package (electron-builder.ci.yml) re-enables it; release builds
-      # keep the hardened fuses.
-      - name: Build Windows installer
+      - name: Test Windows signature rejection rules without signing
+        shell: pwsh
+        run: ./apps/desktop/scripts/test-windows-signature.ps1
+
+      # Opt in only on builds authorized to redistribute the Visual Studio CRT.
+      - name: Locate licensed Visual C++ runtime for app-local deployment
+        if: vars.WINDOWS_BUNDLE_VC_RUNTIME == 'true'
+        shell: pwsh
+        run: ./apps/desktop/scripts/locate-windows-runtime.ps1
+
+      # Only the isolated CI app enables the Node inspector for Playwright.
+      - name: Build isolated Windows test app
         run: pnpm --filter desktop package:win:ci
 
       - name: Test recorder with packaged Electron runtime
-        run: node apps/desktop/scripts/test-electron-runtime.cjs apps/desktop/release/win-unpacked/DoodleNote.exe
+        env:
+          DOODLE_LONG_AUDIO_TEST: '1'
+        run: node apps/desktop/scripts/test-electron-runtime.cjs apps/desktop/release-qa/win-unpacked/DoodleNote.exe
 
-      - name: Verify one Windows app instance per profile
-        shell: pwsh
+      - name: Verify one Windows app instance per profile and recover a synthetic meeting
+        shell: powershell
+        env:
+          WINDOWS_MINUTES: ${{ inputs.windows_minutes || '0' }}
         run: |
           $qaDirectory = Join-Path $env:RUNNER_TEMP "doodle-electron-qa"
           npm install --prefix $qaDirectory --no-audit --no-fund --ignore-scripts playwright@1.62.1
           if ($LASTEXITCODE -ne 0) { throw "Playwright setup failed" }
           $env:DOODLE_PLAYWRIGHT_MODULE = Join-Path $qaDirectory "node_modules/playwright"
-          node apps/desktop/scripts/test-single-instance.cjs apps/desktop/release/win-unpacked/DoodleNote.exe
+          node apps/desktop/scripts/test-single-instance.cjs apps/desktop/release-qa/win-unpacked/DoodleNote.exe
           if ($LASTEXITCODE -ne 0) { throw "Single-instance Windows smoke failed" }
+
+          $fixture = Join-Path $qaDirectory "speech.wav"
+          $models = Join-Path $qaDirectory "models"
+          & ./apps/desktop/scripts/new-windows-speech-fixture.ps1 -Destination $fixture
+          $exe = "apps/desktop/release-qa/win-unpacked/DoodleNote.exe"
+          node apps/desktop/scripts/smoke-windows-refinement.cjs $exe $models $fixture "team meeting" --prepare-models --interruptions
+          if ($LASTEXITCODE -ne 0) { throw "Windows recording or recovery failed" }
+          if ($env:WINDOWS_MINUTES -ne '0') {
+            node apps/desktop/scripts/smoke-windows-refinement.cjs $exe $models $fixture "team meeting" --interruptions "--minutes=$env:WINDOWS_MINUTES"
+            if ($LASTEXITCODE -ne 0) { throw "Windows recording stress test failed" }
+          }
 
       - name: Smoke packaged Windows native modules
         shell: pwsh
         run: |
-          $appDir = (Resolve-Path "apps/desktop/release/win-unpacked").Path
+          $appDir = (Resolve-Path "apps/desktop/release-qa/win-unpacked").Path
           $script = Join-Path $env:RUNNER_TEMP "doodlenote-native-smoke.cjs"
           @'
           const fs = require('node:fs')
           const path = require('node:path')
           const root = process.argv[2]
           const unpacked = path.join(root, 'resources', 'app.asar.unpacked', 'node_modules')
+          const runtime = require(path.join(unpacked, 'koffi')).load(
+            path.join(unpacked, 'sherpa-onnx-win-x64', 'onnxruntime.dll')
+          )
           const sherpa = require(path.join(unpacked, 'sherpa-onnx-node'))
           if (typeof sherpa.OnlineRecognizer !== 'function') {
             throw new Error('sherpa-onnx OnlineRecognizer did not load')
@@ -176,20 +205,28 @@ jobs:
             throw "Packaged native module smoke did not reach the success sentinel"
           }
 
-      - name: Verify Windows artifacts and signature state
+      - name: Build hardened Windows installer
+        env:
+          CSC_LINK: ${{ github.event_name == 'push' && secrets.WINDOWS_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.WINDOWS_CSC_KEY_PASSWORD || '' }}
         shell: pwsh
         run: |
-          $manifest = "apps/desktop/release/latest.yml"
-          if (-not (Test-Path $manifest)) { throw "latest.yml was not generated" }
-          $installer = Get-ChildItem "apps/desktop/release/DoodleNote-*-setup.exe" | Select-Object -First 1
-          if (-not $installer) { throw "Windows installer was not generated" }
-          if (-not (Test-Path "$($installer.FullName).blockmap")) { throw "Updater blockmap was not generated" }
-          $signature = Get-AuthenticodeSignature $installer.FullName
-          if ($env:CSC_LINK -and $signature.Status -ne "Valid") {
-            throw "Signing credentials were supplied but the installer signature is $($signature.Status)"
+          pnpm --filter desktop package:win
+          if ($LASTEXITCODE -ne 0) { throw "Windows packaging failed" }
+          Set-Location apps/desktop
+          node --input-type=module -e "import { verifyWindowsCandidate } from './scripts/verify-windows-candidate.mjs'; import pkg from './package.json' with { type: 'json' }; await verifyWindowsCandidate('release', pkg.version)"
+          if ($LASTEXITCODE -ne 0) { throw "Invalid Windows update feed" }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $installer = "release/DoodleNote-$version-setup.exe"
+          $signature = Get-AuthenticodeSignature -LiteralPath $installer
+          if ($env:CSC_LINK -or $signature.Status -ne 'NotSigned') {
+            node -e "require('./scripts/windows-runtime.cjs').verifyRuntime('release/win-unpacked')"
+            if ($LASTEXITCODE -ne 0) { throw "Missing or untrusted Microsoft runtime" }
+            & ./scripts/verify-windows-signature.ps1
+          } else {
+            Write-Warning "Unsigned QA candidate. Production signing remains unverified."
           }
-          Write-Host "Installer: $($installer.Name)"
-          Write-Host "Authenticode: $($signature.Status)"
+          Get-FileHash $installer -Algorithm SHA256 | Format-List
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
