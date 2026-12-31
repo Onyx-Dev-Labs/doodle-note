@@ -1,3 +1,5 @@
+import { readRecordingFormat, streamRecording } from './win-streaming'
+import { WINDOWS_ASR_SAMPLE_RATE } from './engine-win-finalize'
 import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -25,6 +27,7 @@ const MAX_DECODE_BYTES = 512 * 1024 * 1024
 interface ActiveJob {
   id: string
   filePath: string
+  format: Awaited<ReturnType<typeof readRecordingFormat>>
   rendererId: number | null
   child: UtilityProcess
   assembler: SegmentAssembler
@@ -106,8 +109,10 @@ export class WinBatchTranscriber {
   ): Promise<void> {
     checkImportCanceled(options.signal)
     onProgress?.({ stage: 'starting' })
+    let format: ActiveJob['format'] = null
     try {
-      if ((await stat(filePath)).size > MAX_DECODE_BYTES) {
+      if (filePath.toLowerCase().endsWith('.wav')) format = await readRecordingFormat(filePath)
+      if (!format && (await stat(filePath)).size > MAX_DECODE_BYTES) {
         reject(new Error('Windows can import recordings up to 512 MB.'))
         return
       }
@@ -140,6 +145,7 @@ export class WinBatchTranscriber {
     const job: ActiveJob = {
       id: randomUUID(),
       filePath,
+      format,
       rendererId: null,
       child,
       assembler: new SegmentAssembler(),
@@ -168,10 +174,11 @@ export class WinBatchTranscriber {
     job.removeAbort = () => options.signal?.removeEventListener('abort', abort)
 
     child.on('message', (message: unknown) => {
-      if (this.active !== job) return
+      if (this.active !== job || job.settled) return
       const data = message as { t?: string; sequence?: number; event?: Record<string, unknown> }
       const pending = job.pendingAck
       if (data.t === 'ack' && pending && data.sequence === pending.sequence) {
+        job.timeout.refresh()
         job.pendingAck = null
         pending.resolve()
         return
@@ -195,12 +202,33 @@ export class WinBatchTranscriber {
     })
   }
 
+  private async streamWav(job: ActiveJob): Promise<void> {
+    const format = job.format
+    if (!format) return
+    const jobId = job.id
+    await this.handleRendererMessage(job, {
+      type: 'begin',
+      jobId,
+      channels: format.channels,
+      audioSeconds: format.frames / WINDOWS_ASR_SAMPLE_RATE
+    })
+    for await (const chunk of streamRecording(job.filePath, format)) {
+      if (job.settled) return
+      await this.handleRendererMessage(job, { type: 'audio', jobId, ...chunk })
+    }
+    if (!job.settled) await this.handleRendererMessage(job, { type: 'end', jobId })
+  }
+
   private handleEngineEvent(job: ActiveJob, event: Record<string, unknown>): void {
     if (event.event === 'download' && typeof event.progress === 'number') {
       job.onProgress?.({ stage: 'downloading_model', progress: event.progress })
       return
     }
     if (event.event === 'status' && event.stage === 'serve_ready') {
+      if (job.format) {
+        void this.streamWav(job).catch((error) => this.finish(job, error))
+        return
+      }
       const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
       if (!window || window.isDestroyed()) {
         this.finish(job, new Error('Open DoodleNote to import an audio file.'))

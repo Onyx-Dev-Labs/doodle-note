@@ -166,3 +166,42 @@ test('clipping: out-of-range floats clamp instead of wrapping', async () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('partial merges are invisible until all samples are saved', async (t) => {
+  const dir = tempDir('atomic')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const recorder = new WinSessionRecorder(dir)
+  recorder.write('mic', frames(0.25, 160000))
+  const pending = recorder.finish()
+  const visible = existsSync(join(dir, 'audio.wav'))
+  await pending
+  assert.equal(visible, false)
+  assert.equal(readWav(join(dir, 'audio.wav')).frameCount, 160000)
+})
+
+test('an unreadable checkpoint prevents publication and preserves the other chunks for retry', async (t) => {
+  const dir = tempDir('unreadable')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const recorder = new WinSessionRecorder(dir)
+  recorder.write('mic', frames(0.5, 16000))
+  recorder.abort()
+  const bad = join(dir, 'checkpoints', 'mic-000002.f32')
+  mkdirSync(bad)
+  await assert.rejects(mergeWinSession(dir))
+  assert.equal(existsSync(join(dir, 'audio.wav')), false)
+  assert.equal(existsSync(join(dir, 'checkpoints', 'mic-000001.f32')), true)
+  rmSync(bad, { recursive: true })
+  assert.equal((await mergeWinSession(dir))?.durationMs, 1000)
+})
+
+test('a failed channel reports the first write failure and marks the recording incomplete', async (t) => {
+  const dir = tempDir('write-failure')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const failures: string[] = []
+  const recorder = new WinSessionRecorder(dir, (channel) => failures.push(channel))
+  writeFileSync(join(dir, 'checkpoints'), 'blocked')
+  recorder.write('mic', frames(0.5, 100))
+  recorder.write('mic', frames(0.5, 100))
+  assert.deepEqual(failures, ['mic'])
+  assert.equal(recorder.incomplete, true)
+})

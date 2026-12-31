@@ -14,6 +14,8 @@
  *        {t:'stop'}                       — finish session (emit finals+done)
  *   out: {t:'event', event:{...}}         — engine event object
  */
+import { loadWindowsAsrRuntime } from './windows-asr-runtime'
+import { WhisperWindows } from './win-streaming'
 import { join } from 'node:path'
 import {
   WINDOWS_ASR_SAMPLE_RATE,
@@ -25,8 +27,7 @@ import {
   WINDOWS_LIVE_MODEL,
   ensureWindowsLiveModel,
   ensureWindowsWhisperModel,
-  modelFilesMatch,
-  splitWhisperWindows
+  modelFilesMatch
 } from './windows-whisper-model'
 
 const MODEL_NAME = WINDOWS_LIVE_MODEL
@@ -201,7 +202,7 @@ let recognizer: SherpaRecognizer | null = null
 let offlineRecognizer: SherpaOfflineRecognizer | null = null
 let quality: 'live' | 'final' = 'live'
 let pipelines = new Map<string, ChannelPipeline>()
-let offlineAudio = new Map<string, Float32Array[]>()
+const offlineAudio = new Map<string, { windows: WhisperWindows; text: string[] }>()
 let sessionActive = false
 let activeSessionId: number | null = null
 
@@ -215,6 +216,7 @@ async function init(modelsDir: string, requestedQuality: 'live' | 'final' = 'liv
           )
         : await ensureModel(modelsDir)
     emit({ event: 'status', stage: 'serve_loading_models' })
+    loadWindowsAsrRuntime()
     // Deferred require: the native addon must not load before it's needed.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const sherpa = require('sherpa-onnx-node') as SherpaModule
@@ -264,7 +266,21 @@ function startSession(channels: string[], sessionId = 0): void {
   pipelines = new Map(
     channels.map((channel) => [channel, new ChannelPipeline(channel, recognizer!)])
   )
-  offlineAudio = new Map(channels.map((channel) => [channel, []]))
+  if (quality === 'final' && offlineRecognizer) {
+    const decoder = offlineRecognizer
+    for (const channel of channels) {
+      const text: string[] = []
+      const windows = new WhisperWindows((samples) => {
+        if (!samples.some((value) => value !== 0)) return
+        const stream = decoder.createStream()
+        stream.acceptWaveform({ samples, sampleRate: WINDOWS_ASR_SAMPLE_RATE })
+        decoder.decode(stream)
+        const decoded = joinedText(decoder.getResult(stream))
+        if (decoded) text.push(decoded)
+      })
+      offlineAudio.set(channel, { windows, text })
+    }
+  }
   emit({ event: 'ready', mode: quality, channels })
   emit({ event: 'status', stage: 'transcribing' })
 }
@@ -273,40 +289,18 @@ function stopSession(sessionId = 0): void {
   if (!sessionActive || activeSessionId !== sessionId) return
   sessionActive = false
   emit({ event: 'status', stage: 'finishing' })
-  if (quality === 'final' && offlineRecognizer) {
-    for (const pipeline of pipelines.values()) pipeline.finish()
-    for (const [channel, chunks] of offlineAudio) {
-      const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0)
-      const samples = new Float32Array(length)
-      let offset = 0
-      for (const chunk of chunks) {
-        samples.set(chunk, offset)
-        offset += chunk.length
-      }
-      if (samples.length === 0) continue
-      const text: string[] = []
-      for (const window of splitWhisperWindows(samples)) {
-        const stream = offlineRecognizer.createStream()
-        stream.acceptWaveform({
-          samples: window,
-          sampleRate: WINDOWS_ASR_SAMPLE_RATE
-        })
-        offlineRecognizer.decode(stream)
-        const windowText = joinedText(offlineRecognizer.getResult(stream))
-        if (windowText) text.push(windowText)
-      }
-      emit({
-        event: 'final',
-        channel,
-        text: text.join(' '),
-        audioSeconds: samples.length / WINDOWS_ASR_SAMPLE_RATE
-      })
-    }
-  } else {
-    for (const pipeline of pipelines.values()) pipeline.finish()
+  for (const pipeline of pipelines.values()) pipeline.finish()
+  for (const [channel, { windows, text }] of offlineAudio) {
+    windows.finish()
+    emit({
+      event: 'final',
+      channel,
+      text: text.join(' '),
+      audioSeconds: windows.samples / WINDOWS_ASR_SAMPLE_RATE
+    })
   }
-  pipelines = new Map()
-  offlineAudio = new Map()
+  pipelines.clear()
+  offlineAudio.clear()
   activeSessionId = null
   emit({ event: 'done' })
 }
@@ -324,7 +318,7 @@ port.on('message', (message: Electron.MessageEvent) => {
       if (sessionActive && activeSessionId === (data.sessionId ?? 0)) {
         if (data.samples instanceof Float32Array && data.samples.length > 0) {
           pipelines.get(data.channel)?.ingest(data.samples)
-          if (quality === 'final') offlineAudio.get(data.channel)?.push(data.samples)
+          if (quality === 'final') offlineAudio.get(data.channel)?.windows.push(data.samples)
         }
       }
       if (typeof data.sequence === 'number') {

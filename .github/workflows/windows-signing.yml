@@ -1,0 +1,119 @@
+name: Windows signed candidate
+run-name: Windows signing ${{ inputs.operation }} on ${{ github.sha }}
+
+# Protect the windows-signing environment with main-only deployment rules and
+# required review before granting its OIDC subject permission to sign.
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Check Azure login only, or sign and upload a candidate to this public repository
+        type: choice
+        required: true
+        default: preflight
+        options: [preflight, sign-and-upload]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-signing
+  cancel-in-progress: false
+
+jobs:
+  # No checkout, build, desktop secrets, signing commands or artifact uploads.
+  preflight:
+    if: inputs.operation == 'preflight' && github.repository == 'Onyx-Dev-Labs/doodle-note' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    environment: windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check the protected environment's Azure federation
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Confirm the expected Azure identity
+        shell: pwsh
+        env:
+          CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          BUNDLE_RUNTIME: ${{ vars.WINDOWS_BUNDLE_VC_RUNTIME }}
+        run: |
+          $account = az account show --output json | ConvertFrom-Json
+          if ($LASTEXITCODE -or $account.user.type -ne 'servicePrincipal' -or
+              $account.user.name -ne $env:CLIENT_ID -or $account.tenantId -ne $env:TENANT_ID -or
+              $account.id -ne $env:SUBSCRIPTION_ID) { throw 'Unexpected Azure identity' }
+          'Azure login verified. This check did not exercise signing permission.' >> $env:GITHUB_STEP_SUMMARY
+          if ($env:BUNDLE_RUNTIME -ne 'true') {
+            'Candidate packaging remains blocked pending VC runtime authorization.' >> $env:GITHUB_STEP_SUMMARY
+          }
+
+  candidate:
+    if: inputs.operation == 'sign-and-upload' && github.repository == 'Onyx-Dev-Labs/doodle-note' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    environment: windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+
+      - name: Check runtime redistribution and signing configuration
+        shell: pwsh
+        env:
+          BUNDLE_RUNTIME: ${{ vars.WINDOWS_BUNDLE_VC_RUNTIME }}
+          CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          if ($env:BUNDLE_RUNTIME -ne 'true') { throw 'Licensed Visual C++ runtime source required' }
+          foreach ($id in $env:CLIENT_ID, $env:TENANT_ID, $env:SUBSCRIPTION_ID) {
+            if (-not $id -or ([guid]$id -eq [guid]::Empty)) { throw 'Missing Azure signing configuration' }
+          }
+          ./apps/desktop/scripts/locate-windows-runtime.ps1
+
+      - run: npm install --global pnpm@10.33.2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter desktop typecheck
+      - run: pnpm --filter desktop test
+      - name: Test Windows signature rejection rules
+        run: ./apps/desktop/scripts/test-windows-signature.ps1
+
+      - name: Authenticate to Azure with GitHub OIDC
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build and verify timestamped Windows candidate
+        env:
+          DOODLENOTE_GOOGLE_CLIENT_SECRET: ${{ secrets.DOODLENOTE_GOOGLE_CLIENT_SECRET }}
+        run: |
+          node apps/desktop/scripts/check-google-oauth.mjs
+          if ($LASTEXITCODE) { throw 'Missing desktop Google Calendar configuration' }
+          pnpm --filter desktop package:win:azure
+          if ($LASTEXITCODE) { throw 'Signed Windows candidate failed verification' }
+          Get-FileHash apps/desktop/release/DoodleNote-*-setup.exe -Algorithm SHA256 | Format-List
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: doodlenote-windows-signed-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            apps/desktop/release/DoodleNote-*-setup.exe
+            apps/desktop/release/DoodleNote-*-setup.exe.blockmap
+            apps/desktop/release/latest.yml

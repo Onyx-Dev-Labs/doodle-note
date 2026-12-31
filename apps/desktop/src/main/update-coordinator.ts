@@ -102,8 +102,12 @@ export class UpdateCoordinator<T extends { cancel(): void }> {
     }, this.timeoutMs)
   }
 
-  beginInstall(): boolean {
+  beginInstall(recordingBusy = false): boolean {
     if (this.state.status !== 'downloaded') return false
+    if (recordingBusy) {
+      this.set({ error: 'Finish saving your recording before restarting to update.' })
+      return false
+    }
     this.set({ status: 'installing', error: undefined })
     return true
   }

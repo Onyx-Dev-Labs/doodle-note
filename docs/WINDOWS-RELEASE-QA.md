@@ -6,11 +6,31 @@ candidate has passed the physical checks below.
 
 ## Automated recording smoke
 
-Run recorder regressions with the actual Electron runtime:
+Use `pnpm --filter desktop package:win:ci` for an unpacked test app under
+`release-qa`. Playwright requires the inspector on that build. The production
+installer uses the separate `package:win` configuration and output directory.
+Only the production configuration is eligible for distribution.
+
+Without a licensed runtime source, QA builds depend on a preinstalled
+Microsoft Visual C++ x64 Redistributable for local notes. Transcription can
+succeed even if local note generation fails. Follow the [Windows packaging
+instructions](RELEASING.md#windows) to include the runtime for production.
+
+Run recorder regressions with the packaged Electron runtime.
 
 ```sh
-node apps/desktop/scripts/test-electron-runtime.cjs apps/desktop/release/win-unpacked/DoodleNote.exe
+node apps/desktop/scripts/test-electron-runtime.cjs apps/desktop/release-qa/win-unpacked/DoodleNote.exe
 ```
+
+The runtime checks include interrupted WAV recovery, recording write failures,
+temporary audio cleanup, model retry and capture drain. The single-instance
+smoke below also sends synthetic audio through the packaged audio worklet.
+
+Set `DOODLE_LONG_AUDIO_TEST=1` before running the runtime checks to include
+a three-hour synthetic stereo WAV. Allow 660 MiB of free temporary space.
+The test checks both channels through the last sample and reports peak memory
+growth for reading and splitting PCM. Measure recognition, playback and total
+app memory separately during a real meeting.
 
 For end-to-end capture, install Playwright 1.62.1 separately and set
 `DOODLE_PLAYWRIGHT_MODULE` to its module directory if it is not resolvable.
@@ -25,10 +45,47 @@ The script creates an isolated temporary profile, injects synthetic microphone
 audio, verifies live captions, saved audio, refinement, replacement and session
 persistence, and terminates only its own application process tree. The source
 profile and the user's installed app are not modified. The expected phrase is
-a flow check; score the entire final transcript separately for accuracy.
+a flow check. Score the entire final transcript separately for accuracy.
+
+Repeat with `--interruptions` to end the synthetic microphone track and send
+Electron suspend and resume events. The test requires two successful recoveries
+and a plausible saved duration. It does not put the computer to sleep.
+For development checks, build the desktop app, pass the Electron executable
+as the first argument and append `--development`. Record that result separately
+from packaged and installed acceptance.
+
+### Extended Windows recording
+
+The Windows CI job runs the three-hour PCM test and a short, interrupted live
+meeting with synthetic speech. A manual CI run accepts `windows_minutes` of
+120 or 240 for a real-time recording with transcription and refinement.
+Keep the computer awake and allow time for the final transcription pass.
+The QA process logs combined Electron working sets once a minute. These can
+include shared pages more than once. Check for sustained growth and record
+finalization time. Retain only synthetic test evidence.
+
+To repeat locally with Windows PowerShell, use an isolated writable folder
+for the model cache. The first run downloads and verifies both speech models.
+Use an existing synthetic WAV if speech synthesis is unavailable.
+
+```powershell
+$exe = "apps/desktop/release-qa/win-unpacked/DoodleNote.exe"
+$fixture = Join-Path $env:TEMP "doodle-qa-speech.wav"
+$models = Join-Path $env:TEMP "doodle-qa-models"
+./apps/desktop/scripts/new-windows-speech-fixture.ps1 -Destination $fixture
+node apps/desktop/scripts/smoke-windows-refinement.cjs $exe $models $fixture "team meeting" --prepare-models --interruptions --minutes=120
+```
+
+The long test loops speech. It checks caption activity near the end, WAV
+length, recovery events, successful finalization and persisted transcript
+content. It does not test a physical audio endpoint or an installed upgrade.
 
 ## Physical acceptance
 
+- On a clean Windows x64 machine without a system-wide Visual C++ runtime,
+  install the production candidate and generate local notes from a test
+  transcript. Verify that `msvcp140.dll`, `vcruntime140.dll` and
+  `vcruntime140_1.dll` are present next to the installed executable.
 - Test both a built-in microphone and a USB/Bluetooth headset on supported
   Windows devices. Record exact OS, CPU, app version and microphone model.
 - Say “The final confirmation number is seven four nine,” then immediately
@@ -38,12 +95,32 @@ a flow check; score the entire final transcript separately for accuracy.
   Compare saved audio with both provisional and final transcripts. Record word
   substitutions, omissions and additions; do not accept a model based on one
   successful sentence.
+- On Teams, Zoom and Google Meet, use a test call with approved synthetic or
+  consenting participants. Record the app or browser version and selected
+  input and output devices. Compare local speech and remote playback with
+  the saved channels. Check that headset reconnection keeps those roles.
 - Capture microphone only, system audio only, and both together. Verify labels,
   chronology, playback seeking and final words. Start a recording immediately
   after app launch to exercise startup recovery.
 - Test a 30–60 minute meeting, Stop/Resume, several recording parts, microphone
   switching, sleep/wake, and disconnect/reconnect. Confirm no lost or duplicated
   speech, runaway memory, or indefinitely pending finalization.
+- Unplug a selected headset while recording both channels. Verify the system
+  channel continues in sync, no other microphone opens, and reconnecting the
+  headset restores capture. Repeat while manually choosing another microphone.
+  Leave it unplugged for the full retry period and confirm a warning appears
+  and the audio captured so far is saved. Stop during recovery and confirm
+  reconnecting the device does not restart capture.
+- While recording, close the window, choose Keep recording and restore it.
+  Check that audio continued while minimized. Repeat with Cancel and with
+  Stop, save and quit. Reopen and verify the last words and recording duration.
+  Try Restart to update from Settings and the notification during recording
+  and finalization. Confirm the download stays available until saving ends.
+- Using an isolated test profile and synthetic audio, interrupt a merge and
+  reopen. Check that all checkpoint audio is recovered once. Simulate a
+  storage failure on a test volume and verify a visible warning, usable live
+  text, and no automatic quit after a failed save. With Save meeting audio
+  off, force-close and verify temporary audio is removed at the next launch.
 - Verify fresh-profile model setup, interrupted download and retry, offline use
   after setup, and closing the app during refinement. Preserve usable live text
   and saved audio when refinement fails.

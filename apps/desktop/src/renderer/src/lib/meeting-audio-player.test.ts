@@ -28,7 +28,7 @@ const last: AudioPart = {
   startEpochMs: 3000,
   durationMs: 1000
 }
-const bytes: AudioFileData = { bytes: new Uint8Array(44), mime: 'audio/wav' }
+const bytes: AudioFileData = { bytes: new Uint8Array(44), totalBytes: 44, mime: 'audio/wav' }
 
 /** Execute the actual production hook with state/effect/ref scheduling doubles.
  * Media and blob APIs are doubles: this proves source ownership, not native decoding.
@@ -47,6 +47,7 @@ function mountPlayer(): {
   }
   reads: Array<{
     url: string
+    offset?: number
     resolve: (data: AudioFileData | null) => void
     reject: (error: Error) => void
   }>
@@ -64,6 +65,7 @@ function mountPlayer(): {
   let player!: Player
   const reads: Array<{
     url: string
+    offset?: number
     resolve: (data: AudioFileData | null) => void
     reject: (error: Error) => void
   }> = []
@@ -143,8 +145,10 @@ function mountPlayer(): {
     }
   )
   const audio = {
-    read: (url: string) =>
-      new Promise<AudioFileData | null>((resolve, reject) => reads.push({ url, resolve, reject }))
+    read: (url: string, offset?: number) =>
+      new Promise<AudioFileData | null>((resolve, reject) =>
+        reads.push({ url, offset, resolve, reject })
+      )
   }
   function flush(): Player {
     let renders = 0
@@ -385,3 +389,22 @@ for (const result of ['missing', 'rejected', 'unmounted'] as const) {
     }
   })
 }
+
+test('the player reads sequential slices and publishes only a complete recording', async () => {
+  const view = mountPlayer()
+  try {
+    view.refresh([first])
+    assert.equal(view.reads[0]?.offset, 0)
+    await view.resolve(0, { ...bytes, totalBytes: 88 })
+    assert.equal(view.player.playerSrc, null)
+    assert.equal(view.reads[1]?.offset, 44)
+    await view.resolve(1, { ...bytes, totalBytes: 88 })
+    assert.ok(view.player.playerSrc)
+    view.refresh([last])
+    await view.resolve(2, { ...bytes, totalBytes: 88 })
+    await view.resolve(3, { ...bytes, totalBytes: 89 })
+    assert.equal(view.player.playerSrc, null)
+  } finally {
+    view.unmount()
+  }
+})

@@ -200,7 +200,7 @@ test('canonical recipe identity survives relocation after an active run drains a
 test('canonical reader retains realpaths and all scope fences; malformed or unreadable markers reject before and after generation', async (t) => {
   const f = fixture(t)
   const alias = f.root + '-alias'
-  symlinkSync(f.root, alias)
+  symlinkSync(f.root, alias, process.platform === 'win32' ? 'junction' : 'dir')
   t.after(() => rmSync(alias, { force: true }))
   assert.deepEqual(recipeLibrary(alias), { path: f.root, scope: localSourceScope(f.dir, false) })
   assert.equal(existsSync(join(f.dir, SOURCE_IDENTITY_FILE)), false)

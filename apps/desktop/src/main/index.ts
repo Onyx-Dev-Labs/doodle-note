@@ -21,6 +21,7 @@ import {
   ipcMain,
   nativeTheme,
   Notification,
+  powerMonitor,
   protocol,
   session as electronSession
 } from 'electron'
@@ -210,7 +211,7 @@ const recording = new RecordingStartCoordinator(
 )
 
 function requestRecordingStart(event?: CalendarStartMeetingEvent): boolean {
-  if (libraryActivity.moving) return false
+  if (libraryActivity.moving || isQuittingForUpdate()) return false
   if (dictation?.ownsCapture) {
     // One microphone owner at a time: never start a meeting over dictation.
     new Notification({
@@ -257,8 +258,44 @@ const engine =
     ? new WinEngineHost(broadcast)
     : new EngineProcess(resolveEngineBinary())
 
+let transcriptSaveFailed = false
 function broadcastEngineEvent(event: EngineEvent): void {
+  if (event.event === 'started') transcriptSaveFailed = false
+  if (event.event === 'error' || (event.event === 'capture-finalized' && event.error)) {
+    transcriptSaveFailed = true
+  }
   broadcast(ENGINE_EVENT_CHANNEL, event)
+}
+
+// Avoid a synchronous native dialog here. The renderer has to keep delivering PCM.
+let closePending = false
+async function requestRecordingClose(window: BrowserWindow, host: WinEngineHost): Promise<void> {
+  if (closePending) return
+  closePending = true
+  const id = host.sessionId
+  try {
+    const finishing = recording.snapshot().phase === 'finishing'
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'question',
+      message: finishing ? 'Your meeting is still being saved.' : 'A recording is in progress.',
+      detail: 'DoodleNote will stay open until saving finishes.',
+      buttons: finishing
+        ? ['Stay open', 'Quit after saving']
+        : ['Keep recording', 'Stop, save and quit', 'Cancel'],
+      defaultId: 0,
+      cancelId: finishing ? 0 : 2
+    })
+    if (window.isDestroyed() || host.sessionId !== id) return
+    if (response === 0 && !finishing) window.minimize()
+    if (response !== 1) return
+    recording.stop()
+    const saved = await host.stopAndWait()
+    if (saved && !transcriptSaveFailed && !recording.busy) app.quit()
+  } catch (error) {
+    console.error('[win-audio] Could not finish close request', error)
+  } finally {
+    closePending = false
+  }
 }
 
 function createWindow(): void {
@@ -287,6 +324,11 @@ function createWindow(): void {
   window.on('close', (event) => {
     if (libraryActivity.moving) {
       event.preventDefault()
+      return
+    }
+    if (engine instanceof WinEngineHost && engine.running && !quitting) {
+      event.preventDefault()
+      void requestRecordingClose(window, engine)
       return
     }
     // Keep the document renderer alive while it owns a recording.
@@ -403,6 +445,11 @@ app.whenReady().then(async () => {
       engine.startServe()
     }
   } else {
+    if (engine instanceof WinEngineHost) {
+      const host = engine
+      powerMonitor.on('suspend', () => host.setSuspended(true))
+      powerMonitor.on('resume', () => host.setSuspended(false))
+    }
     engine.startServe()
     // System-audio "Them" channel: answer getDisplayMedia with WASAPI
     // loopback (the renderer drops the mandatory video track on arrival).
@@ -582,6 +629,13 @@ app.whenReady().then(async () => {
 
   ipcMain.on(ENGINE_START_CHANNEL, (event, request: EngineStartRequest) => {
     if (event.sender !== mainWindow?.webContents) return
+    if (isQuittingForUpdate()) {
+      broadcastEngineEvent({
+        event: 'spawn-error',
+        message: 'Wait for the update to finish before recording.'
+      })
+      return
+    }
     if (dictation?.ownsCapture) {
       broadcastEngineEvent({
         event: 'spawn-error',
@@ -847,7 +901,10 @@ app.whenReady().then(async () => {
       await recipeRunner?.stop()
       await notesService?.dispose()
     },
-    { enabled: profile.updatesEnabled }
+    {
+      enabled: profile.updatesEnabled,
+      recordingBusy: () => engine instanceof WinEngineHost && (recording.busy || engine.running)
+    }
   )
   // Make a development build unmistakable in the Dock and Cmd-Tab.
   if (APP_CHANNEL === 'dev') app.dock?.setBadge('DEV')
@@ -857,7 +914,19 @@ app.whenReady().then(async () => {
   app.on(
     'before-quit',
     createBeforeQuitHandler({
-      acquire: () => libraryActivity.tryBeginShutdown(),
+      acquire: () => {
+        if (
+          process.platform === 'win32' &&
+          engine instanceof WinEngineHost &&
+          engine.running &&
+          mainWindow &&
+          !mainWindow.isDestroyed()
+        ) {
+          void requestRecordingClose(mainWindow, engine)
+          return null
+        }
+        return libraryActivity.tryBeginShutdown()
+      },
       cleanup: async () => {
         quitting = true
         recordingTray?.dispose()

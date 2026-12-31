@@ -158,16 +158,74 @@ Build the Windows x64 NSIS package on Windows with its native dependencies:
 pnpm --filter desktop package:win
 ```
 
-The checked-in `apps/desktop/electron-builder.yml` configuration currently
-describes the Windows package as unsigned and warns that SmartScreen will
-prompt. CI builds the installer and smoke-tests the packaged speech and local
-model modules. CI uses `WINDOWS_CSC_LINK` and `WINDOWS_CSC_KEY_PASSWORD` when
-configured, but a passing unsigned CI package is not signing evidence.
+CI uses `package:win:ci` for Playwright recording tests. The inspector-enabled
+app stays under `release-qa` and is never uploaded. A separate hardened build
+produces the NSIS installer under `release`. Only the packaging step on pushes
+to main receives `WINDOWS_CSC_LINK` and `WINDOWS_CSC_KEY_PASSWORD` when
+configured. Unsigned artifacts are for QA only.
 
-Production Windows publication is intentionally stricter. The
-`release:win` package script builds the installer, runs
-`apps/desktop/scripts/verify-windows-signature.ps1`, and refuses to publish
-unless Authenticode is valid:
+For production, set `DOODLENOTE_VC_REDIST_DIR` to the licensed Visual Studio
+`VC/Redist/MSVC/<version>/x64/Microsoft.VC*.CRT` directory before building.
+On authorized GitHub runners, set the repository variable
+`WINDOWS_BUNDLE_VC_RUNTIME=true` to select that directory automatically.
+Confirm [Microsoft's redistribution terms](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170)
+apply to the build. Never source DLLs from an installed application.
+Packaging checks the architecture and Microsoft signature of each runtime DLL
+before and after copying it beside DoodleNote.exe. Production publication
+requires these files even when the build machine has a system-wide runtime.
+
+### Azure Artifact Signing
+
+The **Windows signed candidate** workflow is manually dispatched on `main`.
+Review the operation and commit SHA before approving the environment request.
+The default `preflight` only checks the GitHub OIDC login and Azure identity.
+It requires no redistribution permission and cannot establish that signing works.
+The separate `sign-and-upload` operation requires runtime authorization and
+signs and verifies the installer and app. Neither operation updates the website
+or updater feed. The repository is public. Anyone signed in with read access
+can download the candidate artifact during its seven-day retention period.
+Run only for a build authorized for that audience.
+
+1. Protect the GitHub environment `windows-signing` with a required reviewer
+   and a deployment branch rule allowing only `main` before granting access.
+2. Use a dedicated, single-tenant Microsoft Entra app registration. Under
+   **Certificates & secrets → Federated credentials → Add credential**, select
+   [Other issuer](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-create-trust)
+   to enter the repository's [immutable GitHub OIDC subject](https://docs.github.com/en/actions/reference/security/oidc)
+   exactly. Use issuer `https://token.actions.githubusercontent.com`,
+   audience `api://AzureADTokenExchange`, and subject
+   `repo:Onyx-Dev-Labs@308448605/doodle-note@1289433368:environment:windows-signing`.
+   A subject without the numeric IDs will fail. No client secret is needed.
+3. Grant that application's service principal the
+   [Artifact Signing Certificate Profile Signer role](https://learn.microsoft.com/en-us/azure/artifact-signing/tutorial-assign-roles)
+   scoped to `doodlenote-windows` in the East US account
+   `onyx-doodlenote-signing` in resource group `rg-doodlenote-signing`.
+4. Set environment variables `AZURE_CLIENT_ID` (Application ID),
+   `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` in GitHub. Configure the
+   Desktop OAuth credential as environment secret `DOODLENOTE_GOOGLE_CLIENT_SECRET`
+   and enable the licensed runtime option described above.
+
+For an authorized Windows build with Azure CLI access to the same profile,
+`pnpm --filter desktop package:win:azure` builds and verifies without uploading.
+The account and publisher are in `apps/desktop/electron-builder.azure.yml`.
+Microsoft [renews certificates daily](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management).
+Install the x64 Windows SDK signing tools on the verification host. Both
+the installer and app must pass `signtool verify /pa /all /v /tw` without
+warnings. The verifier also checks Authenticode trust, timestamps, the Onyx
+Dev Labs LLC publisher and the profile-specific extended key usage. Recreating
+the profile requires a reviewed update to that identifier in
+`windows-signature-policy.ps1`.
+
+### Windows publication
+
+The existing `release:win` command rebuilds using the conventional certificate
+configuration. It does not promote a prebuilt Azure candidate.
+For conventional signing, supply electron-builder credentials through the release
+environment. Verify the installer and app on a Windows host with permission
+to run the repository's PowerShell verification script. The publisher checks
+the exact package version, installer name, size, both SHA-512 values, nonempty
+blockmap and matching, timestamped Authenticode signing identities. It uploads the two
+payloads before the feed. The Windows release command publishes externally.
 
 ```sh
 pnpm --filter desktop release:win

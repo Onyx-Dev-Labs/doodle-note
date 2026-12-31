@@ -1,12 +1,5 @@
 // Mac candidate promotion: see docs/qa/mac-publisher.md. Windows stays legacy.
-import {
-  copyFileSync,
-  createReadStream,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  statSync
-} from 'node:fs'
+import { copyFileSync, createReadStream, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,8 +9,9 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const releaseDir = path.join(here, '..', 'release')
 
 async function publishWindows() {
-  // Intentionally unchanged legacy Windows upload semantics; not qualified by
-  // the Mac publisher's safety tests. No Mac path can enter this function.
+  const { version } = JSON.parse(readFileSync(path.join(here, '..', 'package.json'), 'utf8'))
+  const { verifyWindowsRelease } = await import('./verify-windows-candidate.mjs')
+  await verifyWindowsRelease(releaseDir, version)
   const { put } = await import('@vercel/blob')
   if (!process.env.BLOB_READ_WRITE_TOKEN) {
     const envLocal = path.join(here, '..', '..', '..', '.env.local')
@@ -34,14 +28,9 @@ async function publishWindows() {
     process.exit(1)
   }
 
-  const { version } = JSON.parse(readFileSync(path.join(here, '..', 'package.json'), 'utf8'))
-  const isWinArtifact = (name) =>
-    name === 'latest.yml' ||
-    ((name.endsWith('.exe') || name.endsWith('.exe.blockmap')) && name.includes(version))
-  const artifacts = readdirSync(releaseDir).filter(isWinArtifact)
-  if (!artifacts.includes('latest.yml')) {
-    throw new Error('no update manifest found — run package:win first')
-  }
+  const installer = `DoodleNote-${version}-setup.exe`
+  // Make the feed visible only after both of its payloads have uploaded.
+  const artifacts = [installer, installer + '.blockmap', 'latest.yml']
 
   for (const name of artifacts) {
     const file = path.join(releaseDir, name)

@@ -8,7 +8,7 @@ import {
   rmSync,
   statSync
 } from 'node:fs'
-import { get as httpsGet } from 'node:https'
+import { pipeline } from 'node:stream/promises'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
 
@@ -22,26 +22,14 @@ export const WINDOWS_WHISPER_FILES = {
   'tiny.en-tokens.txt': 835_554
 } as const
 
-/** Sherpa's Whisper backend accepts less than 30 seconds per stream. */
-export function splitWhisperWindows(
-  samples: Float32Array,
-  windowSamples = 25 * 16_000
-): Float32Array[] {
-  if (windowSamples <= 0) throw new Error('Whisper window size must be positive.')
-  const windows: Float32Array[] = []
-  for (let start = 0; start < samples.length; start += windowSamples) {
-    windows.push(samples.subarray(start, start + windowSamples))
-  }
-  return windows
-}
-
 export function modelFilesMatch(
   dir: string,
   expected: Readonly<Record<string, number>> = WINDOWS_WHISPER_FILES
 ): boolean {
   return Object.entries(expected).every(([name, size]) => {
     try {
-      return statSync(join(dir, name)).size === size
+      const info = statSync(join(dir, name))
+      return info.isFile() && info.size === size
     } catch {
       return false
     }
@@ -54,67 +42,78 @@ async function sha256(path: string): Promise<string> {
   return hash.digest('hex')
 }
 
-function downloadResumable(
+/** Keep partial bytes on disconnect, and never append a mismatched range. */
+export async function downloadResumable(
   url: string,
   path: string,
-  onProgress: (progress: number) => void
+  onProgress: (progress: number) => void,
+  request: typeof fetch = fetch
 ): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const follow = (target: string, redirects: number): void => {
-      if (redirects > 5) return reject(new Error('Too many model download redirects.'))
-      const existing = existsSync(path) ? statSync(path).size : 0
-      const request = httpsGet(
-        target,
-        existing > 0 ? { headers: { Range: `bytes=${existing}-` } } : {},
-        (response) => {
-          if (
-            response.statusCode &&
-            response.statusCode >= 300 &&
-            response.statusCode < 400 &&
-            response.headers.location
-          ) {
-            response.resume()
-            follow(new URL(response.headers.location, target).toString(), redirects + 1)
-            return
-          }
-          if (response.statusCode === 416 && existing > 0) {
-            response.resume()
-            resolve()
-            return
-          }
-          if (response.statusCode !== 200 && response.statusCode !== 206) {
-            response.resume()
-            reject(new Error(`Model download failed (HTTP ${response.statusCode ?? 'unknown'}).`))
-            return
-          }
-          const resumed = response.statusCode === 206
-          const offset = resumed ? existing : 0
-          const remaining = Number(response.headers['content-length'] ?? 0)
-          const total = offset + remaining
-          let received = offset
-          const output = createWriteStream(path, { flags: resumed ? 'a' : 'w' })
-          response.on('data', (chunk: Buffer) => {
-            received += chunk.length
-            if (total > 0) onProgress(Math.min(1, received / total))
-          })
-          response.on('error', reject)
-          output.on('error', reject)
-          output.on('finish', () => output.close(() => resolve()))
-          response.pipe(output)
-        }
-      )
-      request.setTimeout(60_000, () =>
-        request.destroy(new Error('The speech model download timed out. Please try again.'))
-      )
-      request.on('error', reject)
+  const existing = existsSync(path) ? statSync(path).size : 0
+  const abort = new AbortController()
+  const timer = setTimeout(
+    () => abort.abort(new Error('Speech model download stalled. Please retry.')),
+    60_000
+  )
+  try {
+    const headers: Record<string, string> = { 'Accept-Encoding': 'identity' }
+    if (existing) headers.Range = `bytes=${existing}-`
+    const response = await request(url, { headers, signal: abort.signal })
+    if (response.status === 416 && existing) return // a complete archive is still verified below
+    if ((response.status !== 200 && response.status !== 206) || !response.body) {
+      throw new Error(`Model download failed (HTTP ${response.status}).`)
     }
-    follow(url, 0)
-  })
+    const resumed = response.status === 206
+    const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range') ?? '')
+    if (
+      resumed &&
+      (!range ||
+        Number(range[1]) !== existing ||
+        Number(range[2]) + 1 !== Number(range[3]) ||
+        Number(range[3]) <= existing)
+    ) {
+      throw new Error('The model server returned an invalid download range.')
+    }
+    const total = Number(resumed ? range?.[3] : response.headers.get('content-length'))
+    let received = resumed ? existing : 0
+    let lastPercent = -1
+    const reader = response.body.getReader()
+    async function* chunks(): AsyncGenerator<Uint8Array> {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        timer.refresh()
+        received += value.length
+        const percent = Math.floor((100 * received) / total)
+        if (total > 0 && percent > lastPercent) {
+          lastPercent = percent
+          onProgress(Math.min(1, received / total))
+        }
+        yield value
+      }
+    }
+    await pipeline(chunks(), createWriteStream(path, { flags: resumed ? 'a' : 'w' }), {
+      signal: abort.signal
+    })
+    if (total && received !== total)
+      throw new Error('Incomplete speech model download. Please retry.')
+  } finally {
+    clearTimeout(timer)
+    abort.abort()
+  }
 }
 
 function extract(archive: string, destination: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const tar = spawn('tar', ['-xjf', archive, '-C', destination], { windowsHide: true })
+    const binary =
+      process.platform === 'win32' && process.env.SystemRoot
+        ? join(process.env.SystemRoot, 'System32', 'tar.exe')
+        : 'tar'
+    const tar = spawn(binary, ['-xjf', archive, '-C', destination], {
+      windowsHide: true,
+      stdio: 'ignore',
+      timeout: 180_000
+    })
     tar.on('error', reject)
     tar.on('exit', (code) =>
       code === 0 ? resolve() : reject(new Error('The speech model could not be unpacked.'))
@@ -145,10 +144,18 @@ async function ensurePinnedModel(
 
   mkdirSync(modelsDir, { recursive: true })
   const partial = join(modelsDir, `${model.name}.tar.bz2.partial`)
-  await downloadResumable(model.url, partial, onProgress)
-  if ((await sha256(partial)) !== model.sha256) {
-    rmSync(partial, { force: true })
-    throw new Error('The downloaded speech model failed verification. Please try again.')
+  // A previous run may have finished downloading before extraction was interrupted.
+  if (!existsSync(partial) || (await sha256(partial)) !== model.sha256) {
+    const resuming = existsSync(partial)
+    await downloadResumable(model.url, partial, onProgress)
+    if ((await sha256(partial)) !== model.sha256) {
+      rmSync(partial, { force: true })
+      if (resuming) await downloadResumable(model.url, partial, onProgress)
+      if (!resuming || (await sha256(partial)) !== model.sha256) {
+        rmSync(partial, { force: true })
+        throw new Error('The downloaded speech model failed verification. Please try again.')
+      }
+    }
   }
 
   const staging = join(modelsDir, `.${model.name}-${randomUUID()}`)

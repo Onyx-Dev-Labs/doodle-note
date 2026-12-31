@@ -117,3 +117,46 @@ test('a final-only channel gets a bounded fallback segment', () => {
     confidence: 0.9
   })
 })
+
+test('a truncated final pass cannot replace a substantially longer live channel', () => {
+  const live = [
+    segment('a', 'mic', 'Here is the plan for our next client meeting on Monday morning.', 0),
+    segment(
+      'b',
+      'mic',
+      'Please bring the revised budget and the latest proposal for their team.',
+      4000
+    ),
+    segment('c', 'system', 'Okay.', 8000)
+  ]
+  const result = reconcileRefinedTranscript(live, [
+    { channel: 'mic', text: 'Here is the plan.' },
+    { channel: 'system', text: 'OK.' }
+  ])
+  assert.deepEqual(
+    result.map((s) => s.text),
+    [live[0]!.text, live[1]!.text, 'OK.']
+  )
+})
+
+test('long transcript alignment keeps seek anchors with bounded scratch memory', () => {
+  const live = Array.from({ length: 600 }, (_, i) =>
+    segment(
+      String(i),
+      'mic',
+      Array.from({ length: 10 }, (_, j) => 'word' + (i * 10 + j)).join(' '),
+      i * 3000
+    )
+  )
+  const text = live
+    .map((s) => s.text)
+    .join(' ')
+    .replace('word151 ', '')
+    .replace('word4500 ', 'word4500 inserted ')
+  const before = process.memoryUsage().arrayBuffers
+  const next = reconcileChannelSegments(live, { channel: 'mic', text })
+  assert.ok(process.memoryUsage().arrayBuffers - before < 32 * 1024 * 1024)
+  assert.equal(next.map((s) => s.text).join(' '), text)
+  assert.equal(next[450]!.id, '450')
+  assert.ok(next[450]!.text.includes('inserted'))
+})

@@ -2,5 +2,7 @@
 # packaged app through the Node inspector, which electron-builder.yml turns off
 # for releases. Never use this file for a package that is published.
 extends: ./electron-builder.yml
+directories:
+  output: release-qa
 electronFuses:
   enableNodeCliInspectArguments: true

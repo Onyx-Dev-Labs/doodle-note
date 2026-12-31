@@ -79,13 +79,27 @@ test('macOS builds a DMG for website installs while retaining the ZIP updater', 
 })
 
 test('Windows builds an x64 NSIS updater with the Windows icon and native engines', () => {
+  const pkg = JSON.parse(desktopPackage)
+  const runtime = JSON.parse(
+    readFileSync(new URL('../../node_modules/node-llama-cpp/package.json', import.meta.url), 'utf8')
+  )
+  assert.equal(pkg.optionalDependencies['@node-llama-cpp/win-x64'], runtime.version)
+  assert.match(builderConfig, /afterPack: .+windows-runtime\.cjs/)
   assert.match(builderConfig, /win:\s+[\s\S]*target:\s*nsis[\s\S]*arch:\s+- x64/)
   assert.match(builderConfig, /win:\s+[\s\S]*icon:\s*resources\/icon\.ico/)
   assert.match(builderConfig, /asarUnpack:[\s\S]*sherpa-onnx-win-x64/)
   assert.match(builderConfig, /artifactName:\s*\$\{productName\}-\$\{version\}-setup\.\$\{ext\}/)
-  assert.match(publishScript, /name === 'latest\.yml'/)
-  assert.match(publishScript, /name\.endsWith\('\.exe\.blockmap'\)/)
+  assert.match(
+    publishScript,
+    /await verifyWindowsRelease\(releaseDir, version\)[\s\S]*await import\('@vercel\/blob'\)/
+  )
+  assert.match(publishScript, /artifacts = \[installer, installer \+ '\.blockmap', 'latest\.yml'\]/)
   assert.match(builderConfig, /publish:\s+[\s\S]*useMultipleRangeRequest:\s*false/)
+})
+
+test('Windows explicitly packages only build output and dependencies', () => {
+  const windowsFiles = builderConfig.split('\nwin:')[1]!.split('\nnsis:')[0]!.split('  files:')[1]!
+  assert.ok(windowsFiles.split('\n').some((line) => line.trim() === '- out/**'))
 })
 
 test('CI builds and retains a real Windows installer', () => {
@@ -95,7 +109,20 @@ test('CI builds and retains a real Windows installer', () => {
   assert.match(ciWorkflow, /sherpa and llama native modules loaded successfully/)
   assert.match(ciWorkflow, /Get-AuthenticodeSignature/)
   assert.match(ciWorkflow, /actions\/upload-artifact@[0-9a-f]{40}\s+# v7\.0\.1/)
-  assert.match(desktopPackage, /release:win[\s\S]*verify-windows-signature\.ps1/)
+  assert.match(desktopPackage, /release:win[^\n]*publish-release\.mjs --win/)
+  const verifier = readFileSync(
+    new URL('../../scripts/verify-windows-candidate.mjs', import.meta.url),
+    'utf8'
+  )
+  assert.match(verifier, /verify-windows-signature\.ps1/)
+  assert.match(ciWorkflow, /DOODLE_LONG_AUDIO_TEST: ['"]1['"]/)
+  assert.match(ciWorkflow, /smoke-windows-refinement\.cjs[\s\S]*--interruptions/)
+  assert.match(ciWorkflow, /Build hardened Windows installer[\s\S]*package:win\s/)
+  assert.doesNotMatch(
+    ciWorkflow.split('Build hardened Windows installer')[0]!,
+    /secrets\.WINDOWS_CSC/
+  )
+  assert.match(ciWorkflow, /github.event_name == 'push' && secrets.WINDOWS_CSC_LINK/)
 })
 
 test('Windows website betas cannot replace the production updater feed', () => {

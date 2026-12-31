@@ -20,28 +20,31 @@
     "lint": "eslint --cache .",
     "format": "prettier --write .",
     "package": "node scripts/check-google-oauth.mjs && pnpm --workspace-root whisper:build && pnpm --filter doodle-note-mcp build && electron-vite build && DOODLENOTE_STAPLER_HELPER=\"$PWD/scripts/stapler.cjs\" APPLE_KEYCHAIN_PROFILE=doodlenote-notary electron-builder --mac",
-    "package:win": "pnpm --filter doodle-note-mcp build && electron-vite build && electron-builder --win --x64",
-    "package:win:ci": "pnpm --filter doodle-note-mcp build && electron-vite build && electron-builder --win --x64 --config electron-builder.ci.yml",
+    "package:win": "pnpm --filter doodle-note-mcp build && electron-vite build && electron-builder --win --x64 --publish never",
+    "package:win:azure": "pnpm --filter doodle-note-mcp build && electron-vite build && electron-builder --win --x64 --publish never --config electron-builder.azure.yml && node scripts/check-azure-candidate.mjs",
+    "package:win:ci": "pnpm --filter doodle-note-mcp build && electron-vite build && electron-builder --win --x64 --dir --publish never --config electron-builder.ci.yml",
     "release": "pnpm package && node scripts/publish-release.mjs --mac",
-    "release:win": "node scripts/check-google-oauth.mjs && pnpm package:win && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-windows-signature.ps1 && node scripts/publish-release.mjs --win",
+    "release:win": "node scripts/check-google-oauth.mjs && pnpm package:win && node scripts/publish-release.mjs --win",
     "publish:win-beta": "node scripts/publish-windows-beta.mjs"
   },
   "dependencies": {
     "@azure/msal-node": "7.1.0",
     "@electron-toolkit/utils": "^4.0.0",
+    "@repo/agent-contract": "workspace:*",
     "@repo/ai": "workspace:*",
+    "@repo/cloud-reader": "workspace:*",
     "@repo/meetings-store": "workspace:*",
     "@tiptap/extension-image": "^3.30.5",
     "electron-updater": "^6.8.9",
+    "koffi": "3.3.5",
     "node-llama-cpp": "^3.20.0",
-    "sherpa-onnx-node": "^1.13.4",
-    "@repo/cloud-reader": "workspace:*",
-    "@repo/agent-contract": "workspace:*"
+    "sherpa-onnx-node": "^1.13.4"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "^3.0.0",
     "@electron-toolkit/eslint-config-ts": "^3.1.0",
     "@electron-toolkit/tsconfig": "^2.0.0",
+    "@electron/asar": "3.4.1",
     "@tiptap/extension-list": "^3.30.5",
     "@tiptap/extensions": "^3.30.5",
     "@tiptap/react": "^3.30.5",
@@ -58,6 +61,7 @@
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.4.24",
+    "js-yaml": "4.3.2",
     "prettier": "^3.7.4",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
@@ -66,7 +70,9 @@
     "vite": "^7.3.8"
   },
   "optionalDependencies": {
-    "@node-llama-cpp/win-x64": "3.19.0"
+    "@koromix/koffi-win32-x64": "3.3.5",
+    "@node-llama-cpp/win-x64": "3.20.0",
+    "sherpa-onnx-win-x64": "1.13.4"
   },
   "dependenciesMeta": {
     "@repo/cloud-reader": {

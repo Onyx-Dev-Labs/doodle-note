@@ -57,37 +57,51 @@ export function reconcileChannelSegments(
   if (baseline.length === 0) return provisional
 
   const candidate = finalWords.map((text) => ({ text, normalized: normalize(text) }))
-  const rows = baseline.length + 1
-  const cols = candidate.length + 1
-  const cost = Array.from({ length: rows }, () => new Uint32Array(cols))
-  for (let i = 0; i < rows; i++) cost[i]![0] = i
-  for (let j = 0; j < cols; j++) cost[0]![j] = j
-
-  for (let i = 1; i < rows; i++) {
-    for (let j = 1; j < cols; j++) {
-      const substitution =
-        cost[i - 1]![j - 1]! +
-        (baseline[i - 1]!.normalized === candidate[j - 1]!.normalized ? 0 : 1)
-      cost[i]![j] = Math.min(cost[i - 1]![j]! + 1, cost[i]![j - 1]! + 1, substitution)
+  // Keep only the two current cost rows. Store a byte per traceback step
+  // near the expected position instead of a meeting-sized word-pair matrix.
+  const n = baseline.length
+  const m = candidate.length
+  const radius = 128
+  const width = Math.min(m + 1, radius * 2 + 1)
+  const start = (row: number): number =>
+    Math.max(0, Math.min(m + 1 - width, Math.round((row * m) / n) - radius))
+  // A wildly different decode cannot be placed on the existing timeline safely.
+  if (m / n > radius && m >= width) return provisional
+  const trace = new Uint8Array((n + 1) * width)
+  let previousCost = new Uint32Array(width)
+  let cost = new Uint32Array(width)
+  for (let j = 0; j < width; j++) previousCost[j] = j
+  for (let i = 1; i <= n; i++) {
+    const first = start(i)
+    const shift = first - start(i - 1)
+    for (let k = 0; k < width; k++) {
+      const j = first + k
+      const prev = k + shift
+      const diagonal =
+        j > 0 && prev > 0 && prev <= width
+          ? previousCost[prev - 1]! +
+            (baseline[i - 1]!.normalized === candidate[j - 1]!.normalized ? 0 : 1)
+          : Infinity
+      const left = k > 0 ? cost[k - 1]! + 1 : Infinity
+      const above = prev < width ? previousCost[prev]! + 1 : Infinity
+      const best = Math.min(diagonal, left, above)
+      cost[k] = best
+      trace[i * width + k] = best === diagonal ? 0 : best === left ? 1 : 2
     }
+    const swap = previousCost
+    previousCost = cost
+    cost = swap
   }
 
-  const assignments = new Array<number | undefined>(candidate.length)
-  let i = baseline.length
-  let j = candidate.length
-  while (i > 0 || j > 0) {
-    const diagonal = i > 0 && j > 0 ? cost[i - 1]![j - 1]! : Number.POSITIVE_INFINITY
-    const substitution =
-      i > 0 && j > 0 && baseline[i - 1]!.normalized !== candidate[j - 1]!.normalized ? 1 : 0
-    if (i > 0 && j > 0 && cost[i]![j] === diagonal + substitution) {
-      assignments[j - 1] = baseline[i - 1]!.segmentIndex
-      i--
-      j--
-    } else if (j > 0 && cost[i]![j] === cost[i]![j - 1]! + 1) {
-      j--
-    } else {
-      i--
-    }
+  const assignments = new Array<number | undefined>(m)
+  let i = n
+  let j = m
+  while (i > 0 && j > 0) {
+    const k = j - start(i)
+    const step = trace[i * width + k]
+    if (step === 0) assignments[j - 1] = baseline[i - 1]!.segmentIndex
+    if (step !== 1) i--
+    if (step !== 2) j--
   }
 
   // Inserted words inherit the nearest aligned segment, preferring the word
@@ -120,6 +134,18 @@ export function reconcileChannelSegments(
   })
 }
 
+/** A nonempty partial decode can still erase a meeting. Allow ordinary
+ * punctuation and number compression, but keep long channels on severe loss. */
+export function usableRefinement(source: TranscriptSegment[], result: RefinedChannelText): boolean {
+  const count = words(result.text).length
+  const live = source.reduce(
+    (n, segment) =>
+      segment.channel === result.channel && !segment.echo ? n + words(segment.text).length : n,
+    0
+  )
+  return count > 0 && (live < 20 || count * 2 >= live)
+}
+
 export function reconcileRefinedTranscript(
   provisional: TranscriptSegment[],
   refined: RefinedChannelText[]
@@ -129,12 +155,12 @@ export function reconcileRefinedTranscript(
   const additions: TranscriptSegment[] = []
 
   for (const result of refined) {
+    if (!usableRefinement(provisional, result)) continue
     const source = provisional.filter((segment) => segment.channel === result.channel)
     const next = reconcileChannelSegments(source, result)
     for (const segment of source) removed.add(segment.id)
     for (const segment of next) {
-      if (source.some((existing) => existing.id === segment.id))
-        replacements.set(segment.id, segment)
+      if (removed.has(segment.id)) replacements.set(segment.id, segment)
       else additions.push(segment)
     }
   }

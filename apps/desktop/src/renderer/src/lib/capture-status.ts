@@ -20,6 +20,19 @@ export function applyCaptureStatus<T extends CaptureStatusState>(
       return ev.channel === 'mic' || ev.channel === 'system'
         ? { ...state, savedAudioFailures: { ...state.savedAudioFailures, [ev.channel]: true } }
         : state
+    case 'capture_suspended':
+    case 'capture_reconnecting':
+    case 'capture_reconnected':
+      if (state.phase !== 'recording') return state
+      return {
+        ...state,
+        statusText:
+          ev.stage === 'capture_suspended'
+            ? 'Audio paused during sleep'
+            : ev.stage === 'capture_reconnecting'
+              ? 'Reconnecting audio… Some speech may be missed.'
+              : ''
+      }
     case 'requesting_permission': {
       if (state.phase !== 'starting') return state
       const permission =

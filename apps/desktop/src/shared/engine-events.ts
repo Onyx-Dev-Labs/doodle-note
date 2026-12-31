@@ -20,7 +20,7 @@ export const ENGINE_BATCH_DATA_CHANNEL = 'engine:batch-data'
 export const ENGINE_BATCH_READ_CHANNEL = 'engine:batch-read'
 
 export interface EngineCaptureControl {
-  action: 'start' | 'stop' | 'switch-input'
+  action: 'start' | 'stop' | 'switch-input' | 'suspend' | 'resume'
   /** Identifies one live capture so delayed callbacks cannot cross session boundaries. */
   sessionId: number
   channels?: string[]
@@ -28,7 +28,10 @@ export interface EngineCaptureControl {
 }
 
 export type EngineCaptureStatus =
-  | { type: 'ready' | 'drained' | 'switch-complete'; sessionId: number }
+  | {
+      type: 'ready' | 'drained' | 'switch-complete' | 'reconnecting' | 'reconnected'
+      sessionId: number
+    }
   | { type: 'error' | 'switch-error'; sessionId: number; message: string }
 
 export interface EngineBatchControl {
