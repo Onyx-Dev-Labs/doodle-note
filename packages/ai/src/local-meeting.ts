@@ -16,15 +16,20 @@ function normalize(text: string): string {
   return text.trim().replace(/’/g, "'").replace(/\s+/g, ' ').replace(/[.!]$/, '')
 }
 
-const checkbox = /^\s*(?:(?:[-*+]|\d+[.)])\s*)?\[([ xX])\]\s+(.+)$/
+// Match only the marker so whitespace and task text never compete for the same characters.
+function parseCheckbox(line: string): { checked: boolean; text: string } | undefined {
+  const marker = /^\s*(?:(?:[-*+]|\d+[.)])\s*)?\[([ xX])\](?:\s|$)/.exec(line)
+  if (!marker) return undefined
+  return { checked: marker[1] !== ' ', text: line.slice(marker[0].length).trim() }
+}
 
 /** Check original words, never a model-generated condensation. Require a
  * complete sentence so a substring of "I never said I will ..." cannot pass. */
 export function supportedActions(input: MergeInput): Set<string> {
   const supported = new Set<string>()
   for (const line of input.rawNotesMarkdown.split('\n')) {
-    const match = checkbox.exec(line)
-    if (match?.[1] === ' ') supported.add(normalize(match[2]!))
+    const task = parseCheckbox(line)
+    if (task && !task.checked && task.text) supported.add(normalize(task.text))
   }
   for (const { speaker, text } of input.segments) {
     for (const sentence of text.split(/(?<=[.!?])\s+/)) {
@@ -42,10 +47,12 @@ export function supportedActions(input: MergeInput): Set<string> {
 
 function matchesTask(task: string, supported: Set<string>): boolean {
   if (supported.has(normalize(task))) return true
-  const parts = /^(.+?)(?:\s+[-–—]\s+|:\s+)(.+)$/.exec(task.replace(/\*\*/g, ''))
-  if (!parts) return false
-  const quote = parts[2]!.replace(/^["“]|["”]$/g, '')
-  return supported.has(normalize(`${parts[1]} — ${quote}`))
+  const plain = task.replace(/\*\*/g, '').replace(/\s+/g, ' ')
+  const separator = / [-–—] |: /.exec(plain)
+  if (!separator) return false
+  const speaker = plain.slice(0, separator.index)
+  const quote = plain.slice(separator.index + separator[0].length).replace(/^["“]|["”]$/g, '')
+  return supported.has(normalize(`${speaker} — ${quote}`))
 }
 
 export function checkLocalActions(markdown: string, supported: Set<string>): string {
@@ -67,9 +74,9 @@ export function checkLocalActions(markdown: string, supported: Set<string>): str
       inActions = false
       heading = undefined
     }
-    const task = checkbox.exec(line)
+    const task = parseCheckbox(line)
     if (task) {
-      if (task[1] !== ' ' || !matchesTask(task[2]!, supported)) continue
+      if (task.checked || !task.text || !matchesTask(task.text, supported)) continue
       if (heading) kept.push(heading)
       heading = undefined
     } else if (inActions) continue

@@ -282,6 +282,18 @@ describe('local General meeting notes', () => {
     assert.equal(result.markdown, ['# Budget', '', '## Action items', actual, typed].join('\n'))
   })
 
+  it('ignores empty checkboxes and preserves real tasks with varied spacing and CRLF', async () => {
+    const blank = '[ ] ' + ' \t'.repeat(4096)
+    const valid = '1. [ ]\tBook room 7'
+    const unrelated = '- [ ] Pat' + ' '.repeat(8192) + 'Call back'
+    const engine = local(['# Plan', '## Action items', blank, unrelated, valid, '- [ ]'].join('\r\n'))
+    const result = await engine.generateNotes({
+      rawNotesMarkdown: [blank, '  * [ ]   Book room 7', 'Done', blank].join('\r\n'),
+      segments: []
+    })
+    assert.equal(result.markdown, ['# Plan', '## Action items', valid].join('\n'))
+  })
+
   it('checks a reduction against original speech, even when condensation invented a task', async () => {
     const engine = local(
       '# Status\n\nThe check arrived.\n\n## Action items\n- [ ] You — I will mail the check.'
