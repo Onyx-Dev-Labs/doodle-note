@@ -39,7 +39,18 @@ export async function verifyWindowsRelease(directory, version, { artifactSigning
   await verifyWindowsCandidate(directory, version)
   runtime.verifyWindowsPackage(join(directory, 'win-unpacked'))
   const script = fileURLToPath(new URL('./verify-windows-signature.ps1', import.meta.url))
-  const args = ['-NoProfile', '-NonInteractive', '-File', script]
+  const args = ['-File', script]
   if (artifactSigning) args.push('-ArtifactSigning')
-  execFileSync('powershell.exe', args, { stdio: 'inherit' })
+  runSignaturePowerShell(args)
+}
+
+export function runSignaturePowerShell(args, env = process.env) {
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', ...args], {
+    stdio: 'inherit',
+    // GitHub Actions runs pwsh 7. With Node in between, powershell.exe inherits
+    // incompatible modules. Let Windows PowerShell rebuild its own search path.
+    env: Object.fromEntries(
+      Object.entries(env).filter(([key]) => key.toLowerCase() !== 'psmodulepath')
+    )
+  })
 }
