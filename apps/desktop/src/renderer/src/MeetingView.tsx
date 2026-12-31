@@ -1090,9 +1090,9 @@ export default function MeetingView({
   }, [autoRecord, visible, phase, meeting, inputDevicesLoaded])
 
   const totalEcho = savedEcho + state.echoCount
-  const anyDownloaded = modelsInfo?.models.some((m) => m.downloaded) ?? false
+  const localReady = modelsInfo?.models.some((m) => m.available && m.downloaded) ?? false
   const cloudReady = settings?.engineChoice === 'cloud' && settings.cloud?.hasKey === true
-  const modelReady = cloudReady || anyDownloaded
+  const modelReady = cloudReady || localReady
   const canEnhance = allSegments.length > 0 && modelReady && enhanceStatus !== 'running'
   const hasNewTranscript =
     !capturing &&
@@ -1156,13 +1156,14 @@ export default function MeetingView({
           ? latestSettings.cloud?.hasKey === true
           : latestModels.models.some(
               (model) =>
+                model.available &&
                 model.downloaded &&
                 (!latestSettings.activeLocalModelId ||
                   model.id === latestSettings.activeLocalModelId)
             )
       const ready = automatic
         ? selectedReady
-        : selectedReady || latestModels.models.some((model) => model.downloaded)
+        : selectedReady || latestModels.models.some((model) => model.available && model.downloaded)
       if (!ready)
         throw new Error(
           'Set up your selected notes model or provider in Settings, then choose Generate notes.'

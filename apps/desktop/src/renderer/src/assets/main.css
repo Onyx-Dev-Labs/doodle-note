@@ -2407,6 +2407,22 @@ button.fp-row:hover {
   color: var(--faint);
 }
 
+.runtime-notice {
+  padding: 14px 16px;
+  background: var(--sage-fill);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--body);
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.runtime-notice p { margin: 4px 0; }
+.runtime-notice .model-action { gap: 14px; flex-wrap: wrap; }
+.runtime-notice a { color: var(--accent-deep); text-decoration: underline; }
+.runtime-notice [role='status']:not(:empty) { margin-top: 8px; }
+
 .model-action {
   margin-top: 8px;
   display: flex;

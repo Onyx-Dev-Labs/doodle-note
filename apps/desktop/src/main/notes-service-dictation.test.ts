@@ -112,6 +112,10 @@ function createService(
     './library-path': libraryPath,
     './cloud-models': { fetchCloudModels: () => [] },
     './dictation-model': dictationModel,
+    './windows-notes-runtime': {
+      windowsNotesRuntimeIssue: () => undefined,
+      requireNotesRuntime: () => {}
+    },
     './model-paths': { modelSearchDirectories: () => [dir] },
     'node:fs': fs,
     'node:path': path,

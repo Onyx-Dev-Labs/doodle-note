@@ -73,35 +73,45 @@ sha512: ${hash}
   await assert.rejects(check, /hash/i)
 })
 
-test('the Windows runtime hook requires a complete x64 set and leaves other platforms untouched', async (t) => {
+test('Windows packaging rejects bundled Visual C++ files even inside dependencies and ASAR', async (t) => {
   const { default: afterPack } = await import('../../scripts/windows-runtime.cjs')
   const dir = mkdtempSync(join(tmpdir(), 'dn-runtime-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const context = { appOutDir: dir, electronPlatformName: 'win32' }
-  const source = join(dir, 'missing')
-  await afterPack({ ...context, electronPlatformName: 'darwin' }, source)
+  const appOutDir = join(dir, 'win-unpacked')
+  const context = { appOutDir, electronPlatformName: 'win32' }
+  await afterPack({ ...context, electronPlatformName: 'darwin' })
   const input = join(dir, 'input')
-  const archive = join(dir, 'resources', 'app.asar')
-  mkdirSync(join(dir, 'resources'))
+  const archive = join(appOutDir, 'resources', 'app.asar')
+  mkdirSync(join(appOutDir, 'resources'), { recursive: true })
   for (const folder of ['out', 'node_modules', 'release-qa'])
     mkdirSync(join(input, folder), { recursive: true })
   writeFileSync(join(input, 'package.json'), '{}')
-  await createPackageFromFiles(
-    input,
-    archive,
-    readdirSync(input).map((file) => join(input, file))
-  )
-  await assert.rejects(afterPack(context, source), /Unexpected Windows app archive.*release-qa/)
+  const pack = (): ReturnType<typeof createPackageFromFiles> =>
+    createPackageFromFiles(
+      input,
+      archive,
+      readdirSync(input, { recursive: true, encoding: 'utf8' }).map((file) => join(input, file))
+    )
+  await pack()
+  await assert.rejects(afterPack(context), /Unexpected Windows app archive.*release-qa/)
   rmSync(join(input, 'release-qa'), { recursive: true })
-  await createPackageFromFiles(
-    input,
-    archive,
-    readdirSync(input).map((file) => join(input, file))
-  )
-  await assert.rejects(afterPack(context, source), /msvcp140/i)
+  await pack()
   const signed = { ...context, packager: { config: { forceCodeSigning: true } } }
-  await assert.rejects(afterPack(signed, ''), /DOODLENOTE_VC_REDIST_DIR/)
-  for (const name of ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'])
-    writeFileSync(join(dir, name), 'invalid executable')
-  await assert.rejects(afterPack(context, dir), /x64/i)
+  await afterPack(context)
+  await afterPack(signed)
+  const nested = join(appOutDir, 'resources', 'app.asar.unpacked', 'node_modules', 'native')
+  mkdirSync(nested, { recursive: true })
+  for (const file of [
+    join(appOutDir, 'MSVCP140.dll'),
+    join(nested, 'vcruntime140.dll'),
+    join(nested, 'VCRUNTIME140_1.DLL'),
+    join(nested, 'vc_redist.x64.exe')
+  ]) {
+    writeFileSync(file, 'unexpected')
+    await assert.rejects(afterPack(signed), /Bundled Visual C\+\+/)
+    rmSync(file)
+  }
+  writeFileSync(join(input, 'node_modules', 'msvcp140_atomic_wait.dll'), 'unexpected')
+  await pack()
+  await assert.rejects(afterPack(context), /Bundled Visual C\+\+.*msvcp140_atomic_wait/)
 })

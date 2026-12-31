@@ -51,6 +51,10 @@ test('retired settings survive reload, block requests, and never migrate keys to
     },
     './cloud-models': { fetchCloudModels },
     './dictation-model': dictationModel,
+    './windows-notes-runtime': {
+      windowsNotesRuntimeIssue: () => undefined,
+      requireNotesRuntime: () => {}
+    },
     'node:fs': fs,
     'node:path': path,
     '@repo/ai': {

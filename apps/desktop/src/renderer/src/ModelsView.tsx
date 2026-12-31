@@ -1,3 +1,4 @@
+import { WindowsRuntimeNotice } from './WindowsRuntimeNotice'
 import {
   normalizeBatchSettings,
   WHISPER_LANGUAGES,
@@ -689,6 +690,7 @@ export default function ModelsView({
     )
   }
 
+  const activeModel = data?.models.find((m) => m.active)
   const engineChoice: EngineChoice = settings?.engineChoice ?? 'local'
 
   return (
@@ -791,7 +793,11 @@ export default function ModelsView({
                       (settings.cloud.provider === 'ollama' || settings.cloud.dataPolicyConfirmed)
                       ? `Active: ${CLOUD_PROVIDERS.find((p) => p.id === settings.cloud?.provider)?.label ?? settings.cloud.provider} · ${settings.cloud.model || MODEL_PLACEHOLDERS[settings.cloud.provider]}`
                       : 'Cloud selected. Complete the provider setup below before generating notes.'
-                    : `Active: ${data?.models.find((m) => m.active)?.label ?? 'On-device model'} · On-device`}
+                    : data?.windowsRuntimeIssue
+                      ? 'On-device notes need setup.'
+                      : activeModel
+                        ? `Active: ${activeModel.label} · On-device`
+                        : 'Choose an on-device model below.'}
                 </p>
                 {engineChoice === 'cloud' && (
                   <p className="models-sub">
@@ -814,29 +820,33 @@ export default function ModelsView({
                   </div>
                 )}
 
-                <div className="model-cards">
-                  {data === null && (
-                    <span className="placeholder" role="status">
-                      Checking local models…
-                    </span>
-                  )}
-                  {data?.models.map((m) => (
-                    <div
-                      key={m.id}
-                      className={`model-card${m.available ? '' : ' unavailable'}${m.active && engineChoice === 'local' ? ' is-active' : ''}`}
-                    >
-                      <div className="model-head">
-                        <span className="model-label">{m.label}</span>
-                        {m.downloaded && !m.active && <span className="badge">Downloaded</span>}
+                {data?.windowsRuntimeIssue ? (
+                  <WindowsRuntimeNotice issue={data.windowsRuntimeIssue} onCheck={setData} />
+                ) : (
+                  <div className="model-cards">
+                    {data === null && (
+                      <span className="placeholder" role="status">
+                        Checking local models…
+                      </span>
+                    )}
+                    {data?.models.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`model-card${m.available ? '' : ' unavailable'}${m.active && engineChoice === 'local' ? ' is-active' : ''}`}
+                      >
+                        <div className="model-head">
+                          <span className="model-label">{m.label}</span>
+                          {m.downloaded && !m.active && <span className="badge">Downloaded</span>}
+                        </div>
+                        <div className="model-desc">{m.description}</div>
+                        <div className="model-meta">
+                          {m.sizeGB.toFixed(1)} GB download · needs {m.minRamGB} GB RAM
+                        </div>
+                        <div className="model-action">{renderAction(m)}</div>
                       </div>
-                      <div className="model-desc">{m.description}</div>
-                      <div className="model-meta">
-                        {m.sizeGB.toFixed(1)} GB download · needs {m.minRamGB} GB RAM
-                      </div>
-                      <div className="model-action">{renderAction(m)}</div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </section>
             </>
           )}

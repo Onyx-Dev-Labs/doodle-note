@@ -43,16 +43,12 @@ jobs:
           CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-          BUNDLE_RUNTIME: ${{ vars.WINDOWS_BUNDLE_VC_RUNTIME }}
         run: |
           $account = az account show --output json | ConvertFrom-Json
           if ($LASTEXITCODE -or $account.user.type -ne 'servicePrincipal' -or
               $account.user.name -ne $env:CLIENT_ID -or $account.tenantId -ne $env:TENANT_ID -or
               $account.id -ne $env:SUBSCRIPTION_ID) { throw 'Unexpected Azure identity' }
           'Azure login verified. This check did not exercise signing permission.' >> $env:GITHUB_STEP_SUMMARY
-          if ($env:BUNDLE_RUNTIME -ne 'true') {
-            'Candidate packaging remains blocked pending VC runtime authorization.' >> $env:GITHUB_STEP_SUMMARY
-          }
 
   candidate:
     if: inputs.operation == 'sign-and-upload' && github.repository == 'Onyx-Dev-Labs/doodle-note' && github.ref == 'refs/heads/main'
@@ -70,19 +66,16 @@ jobs:
         with:
           node-version: 22
 
-      - name: Check runtime redistribution and signing configuration
+      - name: Check Azure signing configuration
         shell: pwsh
         env:
-          BUNDLE_RUNTIME: ${{ vars.WINDOWS_BUNDLE_VC_RUNTIME }}
           CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
         run: |
-          if ($env:BUNDLE_RUNTIME -ne 'true') { throw 'Licensed Visual C++ runtime source required' }
           foreach ($id in $env:CLIENT_ID, $env:TENANT_ID, $env:SUBSCRIPTION_ID) {
             if (-not $id -or ([guid]$id -eq [guid]::Empty)) { throw 'Missing Azure signing configuration' }
           }
-          ./apps/desktop/scripts/locate-windows-runtime.ps1
 
       - run: npm install --global pnpm@10.33.2
       - run: pnpm install --frozen-lockfile

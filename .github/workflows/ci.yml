@@ -125,12 +125,6 @@ jobs:
         shell: pwsh
         run: ./apps/desktop/scripts/test-windows-signature.ps1
 
-      # Opt in only on builds authorized to redistribute the Visual Studio CRT.
-      - name: Locate licensed Visual C++ runtime for app-local deployment
-        if: vars.WINDOWS_BUNDLE_VC_RUNTIME == 'true'
-        shell: pwsh
-        run: ./apps/desktop/scripts/locate-windows-runtime.ps1
-
       # Only the isolated CI app enables the Node inspector for Playwright.
       - name: Build isolated Windows test app
         run: pnpm --filter desktop package:win:ci
@@ -219,9 +213,9 @@ jobs:
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $installer = "release/DoodleNote-$version-setup.exe"
           $signature = Get-AuthenticodeSignature -LiteralPath $installer
+          node -e "require('./scripts/windows-runtime.cjs').verifyWindowsPackage('release/win-unpacked')"
+          if ($LASTEXITCODE -ne 0) { throw "Invalid Windows package contents" }
           if ($env:CSC_LINK -or $signature.Status -ne 'NotSigned') {
-            node -e "require('./scripts/windows-runtime.cjs').verifyRuntime('release/win-unpacked')"
-            if ($LASTEXITCODE -ne 0) { throw "Missing or untrusted Microsoft runtime" }
             & ./scripts/verify-windows-signature.ps1
           } else {
             Write-Warning "Unsigned QA candidate. Production signing remains unverified."

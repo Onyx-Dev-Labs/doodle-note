@@ -11,10 +11,9 @@ Use `pnpm --filter desktop package:win:ci` for an unpacked test app under
 installer uses the separate `package:win` configuration and output directory.
 Only the production configuration is eligible for distribution.
 
-Without a licensed runtime source, QA builds depend on a preinstalled
-Microsoft Visual C++ x64 Redistributable for local notes. Transcription can
-succeed even if local note generation fails. Follow the [Windows packaging
-instructions](RELEASING.md#windows) to include the runtime for production.
+Both QA and production builds rely on the system Microsoft Visual C++ x64
+runtime for on-device notes. Keep [Microsoft’s runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+out of the package. Test recording and transcription with the runtime absent.
 
 Run recorder regressions with the packaged Electron runtime.
 
@@ -82,10 +81,20 @@ content. It does not test a physical audio endpoint or an installed upgrade.
 
 ## Physical acceptance
 
-- On a clean Windows x64 machine without a system-wide Visual C++ runtime,
-  install the production candidate and generate local notes from a test
-  transcript. Verify that `msvcp140.dll`, `vcruntime140.dll` and
-  `vcruntime140_1.dll` are present next to the installed executable.
+- Install the candidate on a clean Windows x64 machine without the Visual C++
+  runtime. Verify the installation contains no bundled runtime DLLs or
+  redistributable installer. In the [notes setup prompt](qa/assets/windows-runtime-setup.png),
+  confirm that **Check again** reports
+  the missing runtime and no notes model download starts. Skip setup and
+  verify that a meeting still records, transcribes and saves.
+- In **Settings → Notes model**, select **Download from Microsoft**. Confirm
+  the system browser opens Microsoft's x64 download and DoodleNote never
+  starts the installer. Run the Microsoft-signed installer manually, restart
+  Windows if requested, then choose **Check again**. Confirm the model
+  controls appear, activate a model and generate notes from the saved meeting.
+  Relaunch and verify the selected model persists without another prompt.
+- Repeat with the runtime already installed. Verify normal setup, previously
+  downloaded models and explicitly configured providers remain usable.
 - Test both a built-in microphone and a USB/Bluetooth headset on supported
   Windows devices. Record exact OS, CPU, app version and microphone model.
 - Say “The final confirmation number is seven four nine,” then immediately

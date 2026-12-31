@@ -37,7 +37,7 @@ export async function verifyWindowsCandidate(directory, version) {
 
 export async function verifyWindowsRelease(directory, version, { artifactSigning = false } = {}) {
   await verifyWindowsCandidate(directory, version)
-  runtime.verifyRuntime(join(directory, 'win-unpacked'))
+  runtime.verifyWindowsPackage(join(directory, 'win-unpacked'))
   const script = fileURLToPath(new URL('./verify-windows-signature.ps1', import.meta.url))
   const args = ['-NoProfile', '-NonInteractive', '-File', script]
   if (artifactSigning) args.push('-ArtifactSigning')
