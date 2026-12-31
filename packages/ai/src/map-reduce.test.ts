@@ -216,3 +216,137 @@ it('deadline/output-limit errors cannot degrade into a successful summary with g
     assert.equal(calls, 1)
   }
 })
+
+describe('local General meeting notes', () => {
+  function local(output: string): FakeEngine {
+    const engine = new FakeEngine()
+    engine.id = 'local:fixture'
+    engine.runRaw = async (system, prompt, emit) => {
+      engine.calls.push({ system, prompt })
+      emit?.(output)
+      return { markdown: output, engine: engine.id, elapsedMs: 1 }
+    }
+    return engine
+  }
+
+  it('never publishes the unsupported assignment from the Windows 749 meeting', async () => {
+    const facts = '# QA project schedule\n\n- The final confirmation number is 749.'
+    const engine = local(
+      facts +
+        '\n\n## Next steps\n**You**\n- Confirm the project schedule.\n\n' +
+        '## Action items\n- [ ] You — confirm project schedule with final confirmation number 749'
+    )
+    const input = {
+      rawNotesMarkdown: 'Keep this QA note through re-transcription.',
+      segments: [
+        {
+          speaker: 'You',
+          text: 'Today we are reviewing the project schedule. The final confirmation number is 749.'
+        }
+      ]
+    }
+    const tokens: string[] = []
+    const result = await engine.generateNotes(input, (t) => tokens.push(t))
+    assert.equal(result.markdown, facts)
+    assert.equal(tokens.join(''), facts)
+  })
+
+  it('keeps a real commitment only for its speaker and preserves explicit typed tasks', async () => {
+    const actual = "- [ ] Priya Patel — I'll send the revised budget to Mia by Friday."
+    const typed = '- [ ] Sam — Book room 7'
+    const engine = local(
+      [
+        '# Budget',
+        '',
+        '## Action items',
+        actual,
+        actual.replace('Priya Patel', 'You'),
+        actual.replace('Friday', 'Monday'),
+        typed,
+        '- [ ] You — Call the printer',
+        '- [ ] You — Maybe we should call on Tuesday.',
+        '- [ ] You — I will send it.'
+      ].join('\n')
+    )
+    const result = await engine.generateNotes({
+      templateId: 'general',
+      rawNotesMarkdown: typed,
+      segments: [
+        { speaker: 'Priya Patel', text: 'Okay. I’ll send the revised budget to Mia by Friday.' },
+        {
+          speaker: 'You',
+          text: 'Could someone call the printer? Maybe we should call on Tuesday. I never said I will send it.'
+        }
+      ]
+    })
+    assert.equal(result.markdown, ['# Budget', '', '## Action items', actual, typed].join('\n'))
+  })
+
+  it('checks a reduction against original speech, even when condensation invented a task', async () => {
+    const engine = local(
+      '# Status\n\nThe check arrived.\n\n## Action items\n- [ ] You — I will mail the check.'
+    )
+    engine.singlePassThresholdChars = 12
+    const result = await engine.generateNotes(
+      baseInput([{ speaker: 'You', text: 'The check arrived.' }])
+    )
+    assert.equal(result.markdown, '# Status\n\nThe check arrived.')
+  })
+
+  it('does not overwrite existing notes with an empty result when the entire answer is fabricated', async () => {
+    const engine = local('## Action items\n- [ ] You — I will call today.')
+    await assert.rejects(engine.generateNotes(baseInput([])), /no supported/i)
+  })
+
+  it('filters alternate task formatting and resumes the next section without losing its facts', async () => {
+    const engine = local(
+      [
+        '# Delivery',
+        '',
+        '**Next steps:**',
+        '- You: order a truck.',
+        '',
+        '## Details',
+        'The truck arrives at noon.',
+        '1. [ ] You — Schedule another delivery.',
+        '- [x] You — Paid.'
+      ].join('\n')
+    )
+    const result = await engine.generateNotes(
+      baseInput([{ speaker: 'You', text: 'The truck arrives at noon.' }])
+    )
+    assert.equal(result.markdown, '# Delivery\n\n## Details\nThe truck arrives at noon.')
+  })
+
+  it('keeps grounded tasks with bold labels or quoted evidence, including names with hyphens', async () => {
+    const engine = local('# Plan\n\n## Action items\n- [ ] **Min-Ji**: “I will email José.”')
+    const result = await engine.generateNotes(
+      baseInput([{ speaker: 'Min-Ji', text: 'I will email José.' }])
+    )
+    assert.match(result.markdown, /Min-Ji.*I will email José/)
+  })
+
+  it('does not filter custom templates or cloud notes', async () => {
+    const output = '## Next steps\n- [ ] Ask Sam for the updated design.'
+    const engine = local(output)
+    const input = baseInput([])
+    assert.equal((await engine.generateNotes({ ...input, templateId: 'standup' })).markdown, output)
+    engine.id = 'cloud:fixture'
+    assert.equal((await engine.generateNotes(input)).markdown, output)
+  })
+  it('does not mistake the meeting title for the action section', async () => {
+    const facts = '# Next steps\n\n- The venue closes at ten.'
+    const engine = local(facts + '\n\n## Action items\n- [ ] You — Book a room.')
+    const result = await engine.generateNotes({
+      title: 'Next steps',
+      rawNotesMarkdown: '',
+      segments: [{ speaker: 'You', text: 'The venue closes at ten.' }]
+    })
+    assert.equal(result.markdown, facts)
+  })
+
+  it('does not replace a meeting with only a title after filtering', async () => {
+    const engine = local('# Delivery\n\n## Action items\n- [ ] You — Call the truck driver.')
+    await assert.rejects(engine.generateNotes(baseInput([])), /no supported/i)
+  })
+})

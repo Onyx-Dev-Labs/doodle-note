@@ -1,3 +1,4 @@
+import { checkLocalActions, localMeetingPrompt, supportedActions } from './local-meeting'
 import { GenerationError } from './generation-control'
 import {
   buildMergeSystemPrompt,
@@ -122,14 +123,19 @@ export async function generateMeetingNotes(
   control?.signal?.throwIfAborted()
   const threshold = engine.singlePassThresholdChars ?? DEFAULT_SINGLE_PASS_CHARS
   const transcriptChars = formatTranscript(input.segments).length
-  if (transcriptChars <= threshold) {
-    // The message budget follows the engine's threshold — a cloud engine's
-    // 100K-char meeting must not get the local 48K head+tail truncation.
+  const actions =
+    engine.id.startsWith('local:') && (input.templateId ?? 'general') === 'general'
+      ? supportedActions(input)
+      : undefined
+  const write = async (prompt: string): Promise<MergedNotes> => {
     onProgress?.({ phase: 'writing' })
     const result = await engine.runRaw(
-      buildMergeSystemPrompt(input.templateId, input.speakers),
-      buildMergeUserMessage(input, threshold),
-      onToken,
+      actions
+        ? localMeetingPrompt(input, actions.size > 0)
+        : buildMergeSystemPrompt(input.templateId, input.speakers),
+      prompt,
+      // Progress still streams, but unchecked assignments must never reach a consumer.
+      actions ? undefined : onToken,
       {
         ...control,
         phase: 'writing',
@@ -137,7 +143,14 @@ export async function generateMeetingNotes(
       }
     )
     control?.signal?.throwIfAborted()
-    return result
+    if (!actions) return result
+    const markdown = checkLocalActions(result.markdown, actions)
+    onToken?.(markdown)
+    return { ...result, markdown }
+  }
+  if (transcriptChars <= threshold) {
+    // A cloud engine's larger threshold must also apply to the message budget.
+    return write(buildMergeUserMessage(input, threshold))
   }
 
   const started = Date.now()
@@ -192,17 +205,6 @@ export async function generateMeetingNotes(
       condensed.slice(-half)
   }
 
-  onProgress?.({ phase: 'writing' })
-  const result = await engine.runRaw(
-    buildMergeSystemPrompt(input.templateId, input.speakers),
-    buildReduceUserMessage(input, condensed, chunks.length),
-    onToken,
-    {
-      ...control,
-      phase: 'writing',
-      onActivity: () => onProgress?.({ phase: 'writing', activity: true })
-    }
-  )
-  control?.signal?.throwIfAborted()
+  const result = await write(buildReduceUserMessage(input, condensed, chunks.length))
   return { ...result, elapsedMs: Date.now() - started }
 }

@@ -79,6 +79,25 @@ The long test loops speech. It checks caption activity near the end, WAV
 length, recovery events, successful finalization and persisted transcript
 content. It does not test a physical audio endpoint or an installed upgrade.
 
+### Check local notes on Windows
+
+After activating Fast in a QA profile, run the source-level smoke test with
+the path to that profile's models folder. The test checks the existing model
+against the catalog and uses only synthetic inputs. It never downloads weights
+or opens the meeting library.
+
+```powershell
+pnpm --filter @repo/ai exec tsx scripts/local-notes-smoke.ts "C:\path\to\qa-profile\models"
+```
+
+Record model load time separately from each generation. Review the output
+even if the assertions pass. The confirmation number 749 carries no assignment.
+Priya commits to sending Mia the revised budget by Friday. The Tuesday call
+is a suggestion, the shipping estimate has no owner, and the contract sender
+declines to send it. Reject invented agreements or assignments in prose as
+well as checklists. Repeat the 749 case in the installed app using General,
+reopen the meeting and compare generated notes, rough notes and transcript.
+
 ## Physical acceptance
 
 - Install the candidate on a clean Windows x64 machine without the Visual C++

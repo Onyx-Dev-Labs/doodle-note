@@ -23,6 +23,38 @@ test('decode a full window as soon as it arrives and keep the last partial windo
   assert.equal(audio.samples, 9)
 })
 
+test('cut at a nearby pause and carry every sample of the following phrase into the next window', () => {
+  const rate = 16000
+  const input = new Float32Array(51 * rate).fill(0.25)
+  input.fill(0.001, 22.5 * rate, 22.9 * rate)
+  input.fill(-0.5, 22.9 * rate, 25.1 * rate)
+  const decoded: Float32Array[] = []
+  const audio = new WhisperWindows((samples) => decoded.push(samples.slice()))
+  for (let i = 0; i < input.length; i += 12345) audio.push(input.subarray(i, i + 12345))
+  audio.finish()
+  audio.finish()
+  assert.ok(decoded[0]!.length > 22.5 * rate && decoded[0]!.length < 22.9 * rate)
+  assert.equal(decoded[1]!.length, 25 * rate, 'continuous speech uses the hard cap')
+  let offset = 0
+  for (const part of decoded) {
+    assert.deepEqual(part, input.subarray(offset, offset + part.length))
+    offset += part.length
+  }
+  assert.equal(offset, input.length)
+  assert.equal(audio.samples, input.length)
+})
+
+test('brief dips and a pause far from the cut do not shorten a running window', () => {
+  const input = new Float32Array(25 * 16000).fill(0.3)
+  input.fill(0, 16 * 16000, 17 * 16000)
+  input.fill(0, 24 * 16000, 24 * 16000 + 320)
+  const sizes: number[] = []
+  const audio = new WhisperWindows((part) => sizes.push(part.length))
+  audio.push(input)
+  audio.finish()
+  assert.deepEqual(sizes, [input.length])
+})
+
 test('saved split PCM is read in bounded blocks with channel order and final samples intact', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'doodle-pcm-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
