@@ -18,10 +18,29 @@ import * as libraryPath from './library-path'
 import { LibraryActivity } from './library-activity'
 import { NotesGenerationJobs } from './notes-generation-job'
 
+type Handler = (...args: unknown[]) => unknown
+interface Service {
+  registerIpc(): void
+  pickEngine(requireSelected?: boolean, localOnly?: boolean): Promise<unknown>
+  runRecipe(
+    policy: 'local-only' | 'explicit-cloud',
+    system: string,
+    prompt: string,
+    signal: AbortSignal
+  ): Promise<ai.MergedNotes & { modelRevision: string }>
+  localEnginePath: string
+  dispose(): Promise<void>
+}
+
 /** Run the real IPC/service code, replacing only native runtime and filesystem selection. */
-test('service IPC owns preparation, scopes cancel/progress, preserves sources and allows retry after cleanup', async () => {
-  const dir = fs.mkdtempSync(path.join(tmpdir(), 'dn-generation-test-'))
-  type Handler = (...args: unknown[]) => unknown
+function createService(
+  dir: string,
+  overrides: Record<string, unknown> = {}
+): {
+  service: Service
+  handlers: Map<string, Handler>
+  broadcasts: Array<{ channel: string; payload: Record<string, unknown> }>
+} {
   const handlers = new Map<string, Handler>()
   const broadcasts: Array<{ channel: string; payload: Record<string, unknown> }> = []
   const activity = new LibraryActivity()
@@ -48,19 +67,12 @@ test('service IPC owns preparation, scopes cancel/progress, preserves sources an
     '../shared/markdown-html': markdownHtml,
     '../shared/auto-notes': autoNotes,
     '../shared/batch-transcription': batch,
-    '../shared/meeting-recovery': recovery
-  }
-  interface Service {
-    registerIpc(): void
-    pickEngine(requireSelected?: boolean, localOnly?: boolean): Promise<unknown>
-    runRecipe(
-      policy: 'local-only' | 'explicit-cloud',
-      system: string,
-      prompt: string,
-      signal: AbortSignal
-    ): Promise<ai.MergedNotes & { modelRevision: string }>
-    localEnginePath: string
-    dispose(): Promise<void>
+    '../shared/meeting-recovery': recovery,
+    './windows-notes-runtime': {
+      windowsNotesRuntimeIssue: () => undefined,
+      requireNotesRuntime: () => {}
+    },
+    ...overrides
   }
   const exports: Record<string, new (...args: unknown[]) => Service> = {}
   const source = ts.transpileModule(fs.readFileSync('src/main/notes-service.ts', 'utf8'), {
@@ -84,6 +96,65 @@ test('service IPC owns preparation, scopes cancel/progress, preserves sources an
     {}
   )
   service.registerIpc()
+  return { service, handlers, broadcasts }
+}
+
+test('missing Windows runtime blocks only local inference and downloads, preserving cached models on retry', async (t) => {
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'dn-runtime-test-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  let missing = true
+  let downloads = 0
+  const spec = ai.LOCAL_MODELS[0]!
+  const { service, handlers } = createService(dir, {
+    './windows-notes-runtime': {
+      windowsNotesRuntimeIssue: () => (missing ? 'missing' : undefined),
+      requireNotesRuntime: () => {
+        if (missing) throw new Error('Missing runtime')
+      }
+    },
+    '@repo/ai': {
+      ...ai,
+      totalRamGB: () => 64,
+      LocalModelStore: class {
+        find(model: ai.LocalModelSpec): string | null {
+          return model.id === spec.id ? 'cached.gguf' : null
+        }
+        ensure(): void {
+          downloads++
+        }
+      }
+    }
+  })
+  t.after(() => service.dispose())
+  const models = (): Promise<api.NotesModelsResponse> =>
+    handlers.get(api.NOTES_MODELS_CHANNEL)!() as Promise<api.NotesModelsResponse>
+  const blocked = await models()
+  assert.equal(blocked.windowsRuntimeIssue, 'missing')
+  assert.ok(blocked.models[0]?.downloaded)
+  assert.ok(blocked.models.every((m) => !m.available && !m.active))
+  await assert.rejects(service.pickEngine(), /Missing runtime/)
+  const result = (await handlers.get(api.NOTES_ACTIVATE_MODEL_CHANNEL)!(
+    null,
+    spec.id
+  )) as api.ActivateModelResult
+  assert.equal(result.ok, false)
+  assert.equal(downloads, 0)
+  await handlers.get(api.NOTES_SET_SETTINGS_CHANNEL)!(null, {
+    engineChoice: 'cloud',
+    cloud: { provider: 'ollama' }
+  })
+  assert.ok((await service.pickEngine()) instanceof ai.CloudNotesEngine)
+  await assert.rejects(service.pickEngine(false, true), /Missing runtime/)
+  missing = false
+  const restored = await models()
+  assert.equal(restored.windowsRuntimeIssue, undefined)
+  assert.ok(restored.models[0]?.active && restored.models[0].available)
+  assert.equal(downloads, 0)
+})
+
+test('service IPC owns preparation, scopes cancel/progress, preserves sources and allows retry after cleanup', async () => {
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'dn-generation-test-'))
+  const { service, handlers, broadcasts } = createService(dir)
   const sender = { sender: Object.assign(new EventEmitter(), { id: 10 }) }
   const request: api.EnhanceRequest = {
     meetingId: 'fixture',

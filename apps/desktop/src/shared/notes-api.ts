@@ -64,7 +64,7 @@ export interface NotesModelInfo {
   description: string
   sizeGB: number
   minRamGB: number
-  /** This machine has enough RAM to run it. */
+  /** This machine has enough RAM and the required runtime. */
   available: boolean
   /** A compatible GGUF has been verified in a known local cache. */
   downloaded: boolean
@@ -72,7 +72,10 @@ export interface NotesModelInfo {
   active: boolean
 }
 
+export type WindowsNotesRuntimeIssue = 'missing' | 'check-failed'
+
 export interface NotesModelsResponse {
+  windowsRuntimeIssue?: WindowsNotesRuntimeIssue
   ramGB: number
   models: NotesModelInfo[]
 }

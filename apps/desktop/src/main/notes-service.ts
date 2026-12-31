@@ -1,3 +1,4 @@
+import { requireNotesRuntime, windowsNotesRuntimeIssue } from './windows-notes-runtime'
 import { dictationBudget, fastestInstalled } from './dictation-model'
 import { NotesGenerationJobs } from './notes-generation-job'
 import { libraryActivity } from './library-activity'
@@ -241,12 +242,15 @@ export class NotesService {
 
   private async modelsResponse(): Promise<NotesModelsResponse> {
     const ramGB = totalRamGB()
+    const windowsRuntimeIssue = LOCAL_MODELS.some((spec) => spec.minRamGB <= ramGB)
+      ? windowsNotesRuntimeIssue()
+      : undefined
     const paths = new Map<string, string | null>()
     for (const spec of LOCAL_MODELS) paths.set(spec.id, await this.modelStore.find(spec))
     // Out-of-the-box behavior: if nothing was explicitly activated but a
     // usable model is already on disk, adopt the best downloaded one so
     // Enhance works without requiring a trip to Settings first.
-    if (this.settings.activeLocalModelId === undefined) {
+    if (!windowsRuntimeIssue && this.settings.activeLocalModelId === undefined) {
       const downloaded = LOCAL_MODELS.filter((m) => m.minRamGB <= ramGB && paths.get(m.id))
       const adopt = downloaded[downloaded.length - 1]
       if (adopt) {
@@ -256,15 +260,19 @@ export class NotesService {
     }
     return {
       ramGB,
+      windowsRuntimeIssue,
       models: LOCAL_MODELS.map((spec) => ({
         id: spec.id,
         label: spec.label,
         description: spec.description,
         sizeGB: spec.sizeGB,
         minRamGB: spec.minRamGB,
-        available: spec.minRamGB <= ramGB,
+        available: !windowsRuntimeIssue && spec.minRamGB <= ramGB,
         downloaded: Boolean(paths.get(spec.id)),
-        active: this.settings.activeLocalModelId === spec.id && Boolean(paths.get(spec.id))
+        active:
+          !windowsRuntimeIssue &&
+          this.settings.activeLocalModelId === spec.id &&
+          Boolean(paths.get(spec.id))
       }))
     }
   }
@@ -284,6 +292,7 @@ export class NotesService {
         this.broadcast(NOTES_DOWNLOAD_PROGRESS_CHANNEL, { modelId: spec.id, progress: 0, stage })
       }
       phase('checking')
+      requireNotesRuntime()
       const modelPath = await this.modelStore.ensure(spec, async (directory) => {
         const { resolveModelFile } = await import('node-llama-cpp')
         const file = await resolveModelFile(spec.artifact.uri, {
@@ -650,6 +659,7 @@ export class NotesService {
     if (!localOnly && requireSelectedProvider && engineChoice === 'cloud' && !cloud) {
       throw new Error('Set up the selected provider in Settings, then generate notes manually.')
     }
+    requireNotesRuntime()
     const selected = LOCAL_MODELS.find((m) => m.id === this.settings.activeLocalModelId)
     for (const spec of selected ? [selected] : LOCAL_MODELS) {
       if (spec.minRamGB > totalRamGB()) continue
@@ -782,6 +792,7 @@ export class NotesService {
         ...(model ? { model } : {})
       })
     }
+    requireNotesRuntime()
     // The quickest installed model that fits this Mac, not necessarily the one notes use.
     const installed: Array<{ spec: LocalModelSpec; path: string }> = []
     for (const spec of LOCAL_MODELS) {

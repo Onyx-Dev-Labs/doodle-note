@@ -164,24 +164,26 @@ produces the NSIS installer under `release`. Only the packaging step on pushes
 to main receives `WINDOWS_CSC_LINK` and `WINDOWS_CSC_KEY_PASSWORD` when
 configured. Unsigned artifacts are for QA only.
 
-For production, set `DOODLENOTE_VC_REDIST_DIR` to the licensed Visual Studio
-`VC/Redist/MSVC/<version>/x64/Microsoft.VC*.CRT` directory before building.
-On authorized GitHub runners, set the repository variable
-`WINDOWS_BUNDLE_VC_RUNTIME=true` to select that directory automatically.
-Confirm [Microsoft's redistribution terms](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170)
-apply to the build. Never source DLLs from an installed application.
-Packaging checks the architecture and Microsoft signature of each runtime DLL
-before and after copying it beside DoodleNote.exe. Production publication
-requires these files even when the build machine has a system-wide runtime.
+Windows builds use the system Microsoft Visual C++ v14 x64 runtime for
+on-device notes. Leave the runtime out of the installer. The packaging hook
+and candidate verifier reject known runtime DLLs and redistributable installers
+in the unpacked app and its ASAR archive. No Visual Studio runtime source or
+redistribution setting is required.
+
+If the runtime is missing, first-run setup and **Settings → Notes model**
+link to [Microsoft’s x64 installer](https://aka.ms/vc14/vc_redist.x64.exe).
+The user runs the installer and selects **Check again**. DoodleNote never
+runs that installer. Recording and transcription remain available. Follow
+the [Windows acceptance checklist](WINDOWS-RELEASE-QA.md#physical-acceptance)
+on a clean machine before publishing.
 
 ### Azure Artifact Signing
 
 The **Windows signed candidate** workflow is manually dispatched on `main`.
 Review the operation and commit SHA before approving the environment request.
 The default `preflight` only checks the GitHub OIDC login and Azure identity.
-It requires no redistribution permission and cannot establish that signing works.
-The separate `sign-and-upload` operation requires runtime authorization and
-signs and verifies the installer and app. Neither operation updates the website
+It does not exercise signing permission. The separate `sign-and-upload`
+operation signs and verifies the installer and app. Neither operation updates the website
 or updater feed. The repository is public. Anyone signed in with read access
 can download the candidate artifact during its seven-day retention period.
 Run only for a build authorized for that audience.
@@ -202,8 +204,7 @@ Run only for a build authorized for that audience.
    `onyx-doodlenote-signing` in resource group `rg-doodlenote-signing`.
 4. Set environment variables `AZURE_CLIENT_ID` (Application ID),
    `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` in GitHub. Configure the
-   Desktop OAuth credential as environment secret `DOODLENOTE_GOOGLE_CLIENT_SECRET`
-   and enable the licensed runtime option described above.
+   Desktop OAuth credential as environment secret `DOODLENOTE_GOOGLE_CLIENT_SECRET`.
 
 For an authorized Windows build with Azure CLI access to the same profile,
 `pnpm --filter desktop package:win:azure` builds and verifies without uploading.

@@ -619,9 +619,9 @@ export default function HomeView({
     void window.notes.clearGlobalChat().catch(() => {})
   }
 
-  const anyDownloaded = modelsInfo?.models.some((m) => m.downloaded) ?? false
+  const localReady = modelsInfo?.models.some((m) => m.available && m.downloaded) ?? false
   const cloudReady = settings?.engineChoice === 'cloud' && settings.cloud?.hasKey === true
-  const modelReady = cloudReady || anyDownloaded
+  const modelReady = cloudReady || localReady
 
   /** Full-text hits for the current query (id → matched field); null while
    *  the query is empty. Debounced main-process scan. */

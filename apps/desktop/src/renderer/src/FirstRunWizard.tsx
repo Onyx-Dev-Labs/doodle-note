@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import type { NotesModelInfo } from '../../shared/notes-api'
+import { WindowsRuntimeNotice } from './WindowsRuntimeNotice'
+import type { NotesModelsResponse } from '../../shared/notes-api'
 import type { WizardPreflightEvent } from '../../shared/wizard-api'
 import mascotUrl from './assets/mascot-square.png'
 
@@ -119,7 +120,8 @@ export default function FirstRunWizard({
   }, [step])
 
   /* ---- notes model step ---- */
-  const [models, setModels] = useState<NotesModelInfo[] | null>(null)
+  const [modelInfo, setModelInfo] = useState<NotesModelsResponse | null>(null)
+  const models = modelInfo?.models ?? null
   const [notesState, setNotesState] = useState<'idle' | 'downloading' | 'done' | 'error'>('idle')
   const [notesProgress, setNotesProgress] = useState(0)
   const [notesStage, setNotesStage] = useState('checking')
@@ -129,9 +131,9 @@ export default function FirstRunWizard({
     if (step !== 'notes' || models !== null) return
     void window.notes
       .models()
-      .then((response) => setModels(response.models))
+      .then(setModelInfo)
       .catch(() => {
-        setModels([])
+        setModelInfo({ models: [], ramGB: 0 })
         setNotesError('Could not check local models. Retry from Settings → Notes model.')
       })
   }, [step, models])
@@ -302,7 +304,9 @@ export default function FirstRunWizard({
               After a meeting, DoodleNote merges your rough notes with the transcript into polished
               notes — by default with a model that runs entirely on this computer.
             </p>
-            {readyModel ? (
+            {modelInfo?.windowsRuntimeIssue ? (
+              <WindowsRuntimeNotice issue={modelInfo.windowsRuntimeIssue} onCheck={setModelInfo} />
+            ) : readyModel ? (
               <div className="wizard-rows" role="status">
                 <div className="wizard-row">
                   <span>
@@ -361,7 +365,7 @@ export default function FirstRunWizard({
               </p>
             )}
             <button type="button" className="wizard-link" onClick={() => setStep('done')}>
-              {readyModel ? 'Continue' : 'Skip — I’ll use my own API key (Settings → Notes model)'}
+              {readyModel ? 'Continue' : 'Skip for now — set up later in Settings'}
             </button>
           </div>
         )}
