@@ -7,7 +7,10 @@ import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { verifyWindowsCandidate } from '../../scripts/verify-windows-candidate.mjs'
+import {
+  runSignaturePowerShell,
+  verifyWindowsCandidate
+} from '../../scripts/verify-windows-candidate.mjs'
 
 test('only the Azure candidate signs, using production fuses and the approved publisher', async () => {
   const projectDir = fileURLToPath(new URL('../../', import.meta.url))
@@ -115,3 +118,31 @@ test('Windows packaging rejects bundled Visual C++ files even inside dependencie
   await pack()
   await assert.rejects(afterPack(context), /Bundled Visual C\+\+.*msvcp140_atomic_wait/)
 })
+
+test(
+  'signature checks use the real Windows security module despite inherited PowerShell paths',
+  { skip: process.platform !== 'win32' },
+  (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'dn-incompatible-modules-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const security = join(root, 'Microsoft.PowerShell.Security')
+    mkdirSync(security)
+    // Simulate PowerShell 7's incompatible module being found first by Windows PowerShell.
+    writeFileSync(
+      join(security, 'Microsoft.PowerShell.Security.psd1'),
+      "@{ModuleVersion='7.0'; PowerShellVersion='7.0'; CmdletsToExport=@('Get-AuthenticodeSignature')}"
+    )
+    const env = { ...process.env, PSModulePath: root }
+    const probe = `
+      $ErrorActionPreference = 'Stop'
+      $file = Join-Path $PSHOME 'powershell.exe'
+      $signature = Get-AuthenticodeSignature -LiteralPath $file
+      if ($signature.Path -ne $file -or $null -eq $signature.SignerCertificate) {
+        throw 'No signature result'
+      }
+      if ($env:PSModulePath -like '*dn-incompatible-modules-*') { throw 'Inherited module path' }
+    `
+    runSignaturePowerShell(['-Command', probe], env)
+    assert.equal(env.PSModulePath, root)
+  }
+)
