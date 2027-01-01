@@ -98,6 +98,31 @@ declines to send it. Reject invented agreements or assignments in prose as
 well as checklists. Repeat the 749 case in the installed app using General,
 reopen the meeting and compare generated notes, rough notes and transcript.
 
+## Signed install and upgrade checks
+
+Run **Windows signed install QA** on `main` after signing. Supply the numeric
+GitHub Actions run IDs for two successful **Windows signed candidate** builds
+from `main`. Use the current desktop version as `candidate_run` and a strictly
+older version as `baseline_run`. Both artifacts must still be available.
+The signing workflow retains them for seven days.
+
+Each job starts on a separate GitHub-hosted Windows runner. Do not run the
+installer harness on a personal computer. It uses the runner's default profile
+and performs an actual per-user installation.
+
+- **clean** installs the candidate, checks the signed app and the version shown
+  in Settings, and confirms that the same version triggers no download.
+- **upgrade** installs the baseline and points that copy's updater at a
+  loopback beta feed. It cancels the first download, retries, compares the
+  cached installer with the signed candidate, and clicks **Restart to update**.
+  Require a new process reporting the target version, a valid installed app
+  signature and restoration of the normal feed URL.
+
+The jobs use the existing publisher and signing profile checks. They never
+publish a feed. They exercise a full download and skip onboarding. Keep
+separate evidence for first-run setup without the Visual C++ runtime,
+physical devices, live calls and real sleep and wake.
+
 ## Physical acceptance
 
 - Install the candidate on a clean Windows x64 machine without the Visual C++

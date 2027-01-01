@@ -1,0 +1,66 @@
+name: Windows signed install QA
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run:
+        description: Successful Windows signing run for the current desktop version
+        type: string
+        required: true
+      baseline_run:
+        description: Successful Windows signing run for an older version
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  install:
+    if: github.repository == 'Onyx-Dev-Labs/doodle-note' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [clean, upgrade]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+      - name: Download signed artifacts from successful main runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          BASELINE_RUN: ${{ inputs.baseline_run }}
+          SCENARIO: ${{ matrix.scenario }}
+        shell: pwsh
+        run: |
+          function Get-SignedBuild([string]$id, [string]$folder) {
+            if ($id -notmatch '^[1-9][0-9]{0,18}$') { throw 'Expected a numeric run ID' }
+            $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$id" | ConvertFrom-Json
+            if ($LASTEXITCODE -or $run.path -ne '.github/workflows/windows-signing.yml' -or
+                $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or
+                $run.head_branch -ne 'main' -or $run.event -ne 'workflow_dispatch' -or
+                $run.conclusion -ne 'success') { throw "Unexpected signing run $id" }
+            Write-Host "$folder run $id commit $($run.head_sha)"
+            gh run download $id --name "doodlenote-windows-signed-$($run.head_sha)" --dir "$env:RUNNER_TEMP\$folder"
+            if ($LASTEXITCODE) { throw "Missing or expired artifact for run $id" }
+          }
+          Get-SignedBuild $env:CANDIDATE_RUN candidate
+          if ($env:SCENARIO -eq 'upgrade') { Get-SignedBuild $env:BASELINE_RUN baseline }
+      - run: npm install --global pnpm@10.33.2
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter desktop...
+      - name: Exercise the installed app on a disposable Windows runner
+        shell: pwsh
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'qa-tools'
+          npm install --prefix $tools --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          if ($LASTEXITCODE) { throw 'Playwright setup failed' }
+          $env:DOODLE_PLAYWRIGHT_MODULE = Join-Path $tools 'node_modules/playwright'
+          node apps/desktop/scripts/windows-install-qa.mjs $env:SCENARIO
