@@ -222,7 +222,25 @@ export class LocalNotesEngine implements NotesEngine {
       signal.throwIfAborted()
       const { LlamaChatSession } = await loadNodeLlamaCpp()
       const started = Date.now()
-      const contextSize = control?.contextSize ?? this.options.contextSize ?? 16384
+      const maxTokens = Math.min(
+        control?.maxTokens ?? Infinity,
+        GENERATION_LIMITS[control?.phase ?? 'writing'].maxTokens
+      )
+      let contextSize = control?.contextSize ?? this.options.contextSize ?? 16384
+      // Short meeting passes need less KV cache. Reserve the full answer and
+      // 512 tokens for the chat wrapper. Honor explicit budgets and leave chat
+      // and bounded recipe requests unchanged.
+      if (
+        control?.phase &&
+        !bounded &&
+        !globalAskInput &&
+        control.contextSize === undefined &&
+        this.options.contextSize === undefined
+      ) {
+        const tokenize = this.model!.tokenizer
+        const inputTokens = tokenize(systemPrompt).length + tokenize(userMessage).length
+        if (inputTokens + maxTokens + 512 <= 8192) contextSize = 8192
+      }
 
       let context: Awaited<ReturnType<LlamaModel['createContext']>>
       try {
@@ -281,10 +299,7 @@ export class LocalNotesEngine implements NotesEngine {
         signal.throwIfAborted()
         const result = await session.promptWithMeta(prompt?.user ?? userMessage, {
           signal,
-          maxTokens: Math.min(
-            control?.maxTokens ?? Infinity,
-            GENERATION_LIMITS[control?.phase ?? 'writing'].maxTokens
-          ),
+          maxTokens,
           temperature: control?.temperature ?? 0.3,
           onTextChunk: (text) => {
             control?.onActivity?.()

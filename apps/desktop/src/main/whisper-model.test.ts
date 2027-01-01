@@ -6,6 +6,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { ensureWhisperModel, verifyModel } from './whisper-model'
 import { runBatchChild } from './batch-child'
 import { normalizeBatchSettings } from '../shared/batch-transcription'
@@ -99,17 +100,33 @@ test('canceling model download removes only its partial and allows retry', async
 
 test('cancel waits for a resistant child to exit, and later jobs still run', async () => {
   const controller = new AbortController()
-  const start = Date.now()
+  const dir = await mkdtemp(join(tmpdir(), 'whisper-child-'))
   const running = runBatchChild(
     process.execPath,
-    ['-e', "process.on('SIGTERM',()=>{}); console.log('ready'); setInterval(()=>{},1000)"],
+    [
+      '-e',
+      "process.on('SIGTERM',()=>{}); require('node:fs').writeFileSync(process.argv[1], 'ready'); setInterval(()=>{},1000)",
+      join(dir, 'ready')
+    ],
     controller.signal
   )
-  const timer = setTimeout(() => controller.abort(), 150)
-  await assert.rejects(running, { name: 'AbortError' })
-  clearTimeout(timer)
-  // Windows terminates on SIGTERM immediately; POSIX can ignore it until escalation.
-  if (process.platform !== 'win32') assert.ok(Date.now() - start >= 1800)
+  try {
+    // Under load the child can take longer than 150 ms to install its handler.
+    const deadline = Date.now() + 10_000
+    while (!(await readdir(dir)).includes('ready')) {
+      assert.ok(Date.now() < deadline, 'Child did not install its signal handler')
+      await Promise.race([delay(25), running])
+    }
+    const start = Date.now()
+    controller.abort()
+    await assert.rejects(running, { name: 'AbortError' })
+    // Windows terminates on SIGTERM immediately; POSIX can ignore it until escalation.
+    if (process.platform !== 'win32') assert.ok(Date.now() - start >= 1800)
+  } finally {
+    controller.abort()
+    await running.catch(() => {})
+    await rm(dir, { recursive: true, force: true })
+  }
   assert.equal((await runBatchChild(process.execPath, ['-e', "console.log('ok')"])).trim(), 'ok')
 })
 

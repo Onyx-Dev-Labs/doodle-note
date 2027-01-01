@@ -106,3 +106,24 @@ test('a request too big for the small context is refused before any generation',
   )
   assert.equal(record.prompts.length, 0)
 })
+
+test('short note requests reserve the full output budget without allocating a long meeting context', async () => {
+  const record = {
+    contexts: [] as number[],
+    prompts: [] as Array<{ maxTokens: number; temperature: number }>
+  }
+  const engine = engineWith(record)
+  await engine.generateNotes({
+    rawNotesMarkdown: '',
+    segments: [{ speaker: 'You', text: 'Hello.' }]
+  })
+  await engine.generateNotes({ rawNotesMarkdown: '界'.repeat(3000), segments: [] })
+  await engine.generateNotes({ rawNotesMarkdown: 'Notes', segments: [] }, undefined, undefined, {
+    contextSize: 12288
+  })
+  assert.deepEqual(record.contexts, [8192, 16384, 12288])
+  assert.deepEqual(
+    record.prompts.map((p) => p.maxTokens),
+    [4096, 4096, 4096]
+  )
+})

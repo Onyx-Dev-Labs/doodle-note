@@ -78,6 +78,21 @@ export async function* streamRecording(
   }
 }
 
+/** A hard cut can split the last word or digit. Look back at most three
+ * seconds for 160 ms of quiet, leaving some padding on either side. */
+function whisperBoundary(samples: Float32Array): number {
+  const pause = Math.round(rate * 0.16)
+  const earliest = Math.max(samples.length - 3 * rate, Math.ceil(samples.length / 2))
+  let quiet = 0
+  for (let i = samples.length - 1; i >= earliest; i--) {
+    quiet = Math.abs(samples[i]!) < 0.005 ? quiet + 1 : 0
+    if (quiet === pause) {
+      return i + pause === samples.length ? samples.length : i + Math.floor(pause / 2)
+    }
+  }
+  return samples.length
+}
+
 /** Sherpa consumes each window synchronously. Retain only the unfinished tail. */
 export class WhisperWindows {
   private readonly buffer: Float32Array
@@ -97,7 +112,12 @@ export class WhisperWindows {
       this.buffer.set(input.subarray(start, start + n), this.used)
       this.used += n
       start += n
-      if (this.used === this.buffer.length) this.finish()
+      if (this.used === this.buffer.length) {
+        const end = whisperBoundary(this.buffer)
+        this.decode(this.buffer.subarray(0, end))
+        this.buffer.copyWithin(0, end)
+        this.used -= end
+      }
     }
   }
   finish(): void {
